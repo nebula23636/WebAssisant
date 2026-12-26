@@ -786,6 +786,10 @@ def build_user_prompt(task: str, page: dict, items: list[dict], mode: str,
     return "\n".join(lines)
 
 
+def action_failed_to_parse(act: dict) -> bool:
+    return str(act.get("action", "")).lower() == "fail" and str(act.get("summary", "")).startswith("模型返回无法解析")
+
+
 def parse_action(raw: str) -> dict:
     raw = (raw or "").strip()
     if raw.startswith("```"):
@@ -870,8 +874,10 @@ class DeepSeekClient(QObject):
             self.fail.emit("响应解析失败(%s)：%s" % (exc, raw[:300]))
             return
         usage = data.get("usage") or {}
-        reasoning = data["choices"][0]["message"].get("reasoning_content") or ""
-        self.done.emit({"content": content, "usage": usage, "reasoning": reasoning,
+        choice0 = data["choices"][0]
+        reasoning = choice0["message"].get("reasoning_content") or ""
+        self.done.emit({"content": content or "", "usage": usage, "reasoning": reasoning,
+                        "finish_reason": choice0.get("finish_reason") or "",
                         "model": data.get("model", "")})
 
 
@@ -1119,6 +1125,8 @@ class Agent(QObject):
             self.log.emit("回放最近 %d 步截图（多轮消息）" % min(n_replay, len(self.shot_history) - 1), "dim")
 
         self.status.emit("第 %d/%d 步：DeepSeek 规划点击区域…" % (self.step, self.cfg.max_steps))
+        self._last_messages = messages
+        self._parse_retry = 0
         self.client.ask(self.cfg, messages)
 
     def page_state_image(self, img: QImage) -> QImage:
@@ -1141,8 +1149,22 @@ class Agent(QObject):
     def _on_model_done(self, payload: dict):
         if not self.running:
             return
-        raw_content = payload.get("content", "")
+        raw_content = payload.get("content", "") or ""
         act = parse_action(raw_content)
+        # 模型偶尔返回空内容/不是 JSON（尤其刚刷新完页面那一拍）：原样再问一次，最多 2 次，
+        # 别因为一次接口抽风就把整轮任务判死。
+        if action_failed_to_parse(act):
+            tries = getattr(self, "_parse_retry", 0)
+            if tries < 2 and getattr(self, "_last_messages", None):
+                self._parse_retry = tries + 1
+                why = "空内容" if not raw_content.strip() else "返回不是 JSON"
+                self.log.emit("模型%s（finish=%s，推理 %d 字），重试第 %d 次…" % (
+                    why, payload.get("finish_reason") or "?", len(payload.get("reasoning") or ""), tries + 1), "warn")
+                self.client.ask(self.cfg, self._last_messages)
+                return
+            self._end(False, "模型连续返回无法解析的内容（%s），已停止" % (
+                "空内容" if not raw_content.strip() else "不是 JSON"))
+            return
         if self.shot_history:
             self.shot_history[-1]["action"] = raw_content
         usage = payload.get("usage") or {}
