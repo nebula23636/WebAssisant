@@ -264,6 +264,23 @@ OPEN_SHIM_JS = r"""
 })();
 """
 
+NO_UNLOAD_JS = r"""
+(function () {
+  try {
+    var stop = function (e) { try { e.stopImmediatePropagation(); } catch (_) {} };
+    window.addEventListener('beforeunload', stop, true);
+    window.addEventListener('unload', stop, true);
+    try {
+      Object.defineProperty(window, 'onbeforeunload', {
+        configurable: true,
+        get: function () { return null; },
+        set: function (v) { /* 忽略页面的离开确认 */ }
+      });
+    } catch (_) {}
+  } catch (_) {}
+})();
+"""
+
 HIDE_FP_JS = r"""
 (() => {
   try {
@@ -417,6 +434,7 @@ class _DotNetThread(threading.Thread):
         core.ProcessFailed += self._on_process_failed
         self._apply_watch()
         self._apply_dialogs(core)
+        self._apply_noguard(core)
         self._apply_hide_fp()
         self._apply_emulation()
         self._load_saved_cookies()
@@ -503,11 +521,34 @@ class _DotNetThread(threading.Thread):
         except Exception:
             pass
 
+    def _apply_noguard(self, core):
+        """页面注册 beforeunload 时，刷新会弹「重新加载站点？」，把整个 WebView2 卡死。
+        文档创建前就挂一个 capture 监听，把页面自己的 beforeunload 拦掉。"""
+        try:
+            core.AddScriptToExecuteOnDocumentCreatedAsync(NO_UNLOAD_JS)
+        except Exception:
+            pass
+
     def _apply_dialogs(self, core):
-        """原生 alert/confirm 自动点掉，并当成一次变化事件上报。"""
+        """原生 alert/confirm/beforeunload 自动点掉，并当成一次变化事件上报。"""
         try:
             core.CallDevToolsProtocolMethodAsync("Page.enable", "{}")
             core.DevToolsProtocolEventReceived += self._on_cdp_event
+        except Exception:
+            pass
+        try:
+            # beforeunload（「重新加载站点？你所做的更改可能未保存」）CDP 的
+            # Page.handleJavaScriptDialog 关不掉，一弹出来整条 CDP 都被堵死（Task 超时）。
+            # WebView2 自己的 ScriptDialogOpening 能接住它，Accept() 就是「继续重新加载」。
+            core.ScriptDialogOpening += self._on_script_dialog
+        except Exception as exc:
+            self.on_event("dialogs_err", str(exc)[:80])
+
+    def _on_script_dialog(self, sender, args):
+        try:
+            kind = str(getattr(args, "Kind", "") or "")
+            self.on_event("dialog", kind)
+            args.Accept()
         except Exception:
             pass
 
@@ -683,7 +724,17 @@ class _DotNetThread(threading.Thread):
         self._invoke(lambda: self.core.GoForward())
 
     def reload(self):
-        self._invoke(lambda: self.core.Reload())
+        """刷新。URL 带 # 的 SPA 直接 Reload()；不带的用 Navigate(url)（地址栏式 GET 重开），
+        否则 POST 结果页 Reload 会弹「重新加载站点？」原生框，WebView2 直接被堵死。"""
+        url = ""
+        try:
+            url = self.core.Source or ""
+        except Exception:
+            url = ""
+        if url.startswith("http") and "#" not in url:
+            self._invoke(lambda: self.core.Navigate(url))
+        else:
+            self._invoke(lambda: self.core.Reload())
 
     def js(self, script: str, timeout=25):
         raw = self._await_task(lambda: self.wv.ExecuteScriptAsync(script), timeout)
