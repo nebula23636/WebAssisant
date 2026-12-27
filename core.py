@@ -57,6 +57,7 @@ SYSTEM_PROMPT = """你是一个在真实浏览器里替用户操作网页的「�
  "key": "Enter",
  "seconds": 1,
  "value": 1.5,                   // speed=倍速(0.25~4)；seek=跳到第几秒
+ "video": 1,                     // 一页有多个视频时：第几个（1 起）；play/pause/speed/seek 都可用
  "summary": "任务完成时的结果说明"}
 
 规则：
@@ -69,9 +70,11 @@ SYSTEM_PROMPT = """你是一个在真实浏览器里替用户操作网页的「�
       note 会一直跟着你，超过 8 步之前的动作会被截断，但 note 不会。
 2. 目标在元素表里时一律用 id，不要用 bbox；只有画布、图片、无 DOM 的控件才用 bbox。
 3. 不要重复做过且页面没有变化的动作；连续两次失败就换思路。
-4. 内容在屏幕下方看不到时用 scroll。滚整页不带 id；如果是右侧列表/侧栏这类独立滚动区域，
-   先找【可点击元素】里标着「(可滚动区域 可视高/内容高)」的条目，把它的 id 给 scroll，
-   滚轮会发在这个区域上，只滚那一块。目录这种窄容器 pages 用 1，别一次翻 2~3 屏，
+4. 内容在屏幕下方看不到时用 scroll。滚整页不带 id；很多页面是左右两栏**各自独立滚动**
+   （左目录 / 右正文），找【可点击元素】里标着「(可滚动区域 可视高/内容高)」的条目——
+   有几个就代表有几个可滚区域：要滚右边正文，把**右边那个**可滚动条目的 id 给 scroll
+   （{"action":"scroll","id":右边那个id,"direction":"down","pages":1}），滚轮会发在那块区域上，
+   只滚那一块；左目录同理用左边那个 id。目录这种窄容器 pages 用 1，别一次翻 2~3 屏，
    翻过头就得再滚回来（上一轮就是这样丢了 3.4.1）。
 5. 页面已经显示任务要求的结果时输出 done，并在 summary 里写明你实际看到的关键结果（标题/价格/数量等）。
 6. 遇到验证码、登录墙、页面打不开时输出 fail 并说明原因。
@@ -81,6 +84,8 @@ SYSTEM_PROMPT = """你是一个在真实浏览器里替用户操作网页的「�
    原生 <video> 的控制条是浏览器内部绘制的，元素表里没有、点 bbox 也常常点空。
    调倍速用 speed（value=1.5），跳转用 seek（value=秒数）。动作后看【视频】行确认
    t/dur/rate/paused 是否符合预期；视频播完（ended）再走下一步。
+   一页有**多个视频**时，状态里会出现【视频1】【视频2】…：对哪个操作就在动作里加
+   "video": 2（不写就按视口里没播完的那个）；每个视频都要单独播完，别只弄第一个。
 10. 页面整体发灰、像蒙了一层遮罩、或者按钮点了完全没反应（常见于“返回上一页”之后）时，
     先输出 {"action":"reload"} 刷新当前页，等 3 秒再看；同一处最多重试 2 次，
     还不行就用 back 退一层再进来，不要反复点同一个按钮。
@@ -182,11 +187,15 @@ RATE_CLICK_JS = r"""
     }
     return best;
   };
-  let best = pick(document.querySelectorAll('label.mejs__speed-selector-label'));
+  const _tv = document.querySelector('video');
+  const _scope = _tv ? _tv.closest('.mejs__container, .mejs-container, .video-js, [class*="player"], [class*="video"]') : null;
+  let best = _scope ? pick(_scope.querySelectorAll('label.mejs__speed-selector-label')) : null;
+  if (!best && _scope) best = pick(_scope.querySelectorAll('label.mejs__speed-selector-label, label'));
+  if (!best) best = pick(document.querySelectorAll('label.mejs__speed-selector-label'));
   if (!best) best = pick(document.querySelectorAll('.mejs__speed-selector-label, label'));
   if (!best) {
     // 没有 label 就看 radio 的 value 是否正好是目标倍速
-    for (const i of document.querySelectorAll('input[type=radio]')) {
+    for (const i of (_scope || document).querySelectorAll('input[type=radio]')) {
       const v = parseFloat(i.value);
       if (!isNaN(v) && Math.abs(v - target) < 0.06) { best = {e: i, val: v, diff: 0, t: i.value}; break; }
     }
@@ -465,13 +474,19 @@ JS_COLLECT = r"""
       viewport: {w: vw, h: vh},
       scroll: {y: Math.round(window.scrollY), h: Math.round(document.documentElement.scrollHeight)},
       ready: document.readyState,
-      video: (() => {
-        const v = document.querySelector('video');
-        if (!v) return null;
-        return {t: Math.round((v.currentTime || 0) * 10) / 10, dur: Math.round((v.duration || 0) * 10) / 10,
-                rate: v.playbackRate || 1, paused: !!v.paused, muted: !!v.muted,
-                ended: !!v.ended, buf: Math.round((v.buffered.length ? v.buffered.end(v.buffered.length - 1) : 0) * 10) / 10};
+      videos: (() => {
+        return [...document.querySelectorAll('video')].filter(v => {
+          const r = v.getBoundingClientRect();
+          return r.width >= 60 && r.height >= 40;
+        }).map((v, i) => {
+          const r = v.getBoundingClientRect();
+          return {i: i + 1, t: Math.round((v.currentTime || 0) * 10) / 10, dur: Math.round((v.duration || 0) * 10) / 10,
+                  rate: v.playbackRate || 1, paused: !!v.paused, ended: !!v.ended,
+                  buf: Math.round((v.buffered.length ? v.buffered.end(v.buffered.length - 1) : 0) * 10) / 10,
+                  inView: r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth};
+        });
       })(),
+      video: null,
       items: items, text: text.slice(0, 4000)
     });
   } catch (e) {
@@ -739,12 +754,16 @@ def build_user_prompt(task: str, page: dict, items: list[dict], mode: str,
         "【页面】%s  %s" % (page.get("title") or "(无标题)", page.get("url") or ""),
         "【视口】%dx%d，滚动位置 %s/%s" % (vp.get("w"), vp.get("h"), sc.get("y"), sc.get("h")),
     ]
-    vd = page.get("video")
-    if vd:
-        lines.append("【视频】%.1f/%.1f 秒 · %.2fx · %s%s · 已缓冲 %.1f 秒" % (
+    vids = page.get("videos") or ([page["video"]] if page.get("video") else [])
+    for _k, vd in enumerate(vids, 1):
+        _tag = ("【视频%d】" % _k) if len(vids) > 1 else "【视频】"
+        lines.append(_tag + "%.1f/%.1f 秒 · %.2fx · %s%s · 已缓冲 %.1f 秒%s" % (
             vd.get("t") or 0, vd.get("dur") or 0, vd.get("rate") or 1,
             "已暂停" if vd.get("paused") else "播放中", " · 已播完" if vd.get("ended") else "",
-            vd.get("buf") or 0))
+            vd.get("buf") or 0, "" if vd.get("inView", True) else " · 不在视野内"))
+    if len(vids) > 1:
+        lines.append("（本页有 %d 个视频：play/pause/speed/seek 都可用 \"video\" 字段指定第几个，"
+                     "例 {\"action\":\"play\",\"video\":2}；不写就按视口里没播完的那个。每个都要弄完。）" % len(vids))
     if mode in ("annotated", "dom", "hybrid"):
         if mode == "annotated":
             lines.append("【截图说明】红框=可点击元素，框左上角红底数字是编号；蓝虚线=可滚动区域；虚线灰框=被遮挡，橙框=不可用。")
@@ -788,6 +807,18 @@ def build_user_prompt(task: str, page: dict, items: list[dict], mode: str,
 
 def action_failed_to_parse(act: dict) -> bool:
     return str(act.get("action", "")).lower() == "fail" and str(act.get("summary", "")).startswith("模型返回无法解析")
+
+
+def _vid_js(js: str, vid: int = 1) -> str:
+    """把模板里的 document.querySelector('video') 换成第 vid 个 <video>（1 起；越界退回第一个）。"""
+    try:
+        i = max(0, int(vid or 1) - 1)
+    except Exception:
+        i = 0
+    if i <= 0:
+        return js
+    return js.replace("document.querySelector('video')",
+                      "([...document.querySelectorAll('video')][%d] || document.querySelector('video'))" % i)
 
 
 def parse_action(raw: str) -> dict:
@@ -1377,9 +1408,9 @@ class Agent(QObject):
                 # 弹题选项/关闭按钮点完，视频通常停在暂停，这里顺手恢复，省掉「答完忘了 play」
                 if it and re.search(r"(对|错|确定|关闭|提交|下一题|答题|继续)", str(it.get("label") or "")):
                     self.browser.js_async(
-                        "(() => { const v = document.querySelector('video');"
-                        " if (v && v.paused && !v.ended) { try { v.play(); } catch (e) {} return 'resume'; }"
-                        " return 'noop'; })()",
+                        "(() => { let n = 0; for (const v of document.querySelectorAll('video')) {"
+                        " if (v.paused && !v.ended) { try { v.play(); n++; } catch (e) {} } }"
+                        " return n ? 'resume:' + n : 'noop'; })()",
                         lambda r2: self._after_action(act or {}), self._on_io_error)
                     return
                 self._after_action(act or {})
@@ -1470,12 +1501,30 @@ class Agent(QObject):
                 self._after_action(act, 200)
         self.browser.js_async(js_type_at(x, y, text), done, self._on_io_error)
 
+    def _pick_video(self, act: dict) -> int:
+        """一页多个视频时：act["video"] 指定第几个（1 起）；没写就挑视口里没播完的那个。"""
+        v = act.get("video")
+        if v:
+            try:
+                return max(1, int(v))
+            except Exception:
+                pass
+        vids = (self.page_state or {}).get("videos") or []
+        for vv in vids:
+            if vv.get("inView", True) and not vv.get("ended"):
+                return int(vv.get("i") or 1)
+        for vv in vids:
+            if vv.get("inView", True):
+                return int(vv.get("i") or 1)
+        return 1
+
     def _do_video(self, action: str, act: dict):
         """直接控制 <video>：原生控制条没有 DOM，别让模型去点。"""
-        head = "(() => { const v = document.querySelector('video'); if (!v) return 'no-video';"
+        vid = self._pick_video(act)
+        head = _vid_js("(() => { const v = document.querySelector('video'); if (!v) return 'no-video';", vid)
         if action == "speed":
             rate = max(0.25, min(4.0, float(act.get("value") or act.get("rate") or 1.5)))
-            self._do_speed_ui(rate)
+            self._do_speed_ui(rate, vid)
             return
         if action == "play":
             js = head + " try { v.play(); } catch (e) { return 'err:' + e; } return 'play'; })()"
@@ -1490,7 +1539,7 @@ class Agent(QObject):
                                              self._after(wait_ms)),
                               self._on_io_error)
 
-    def _do_speed_ui(self, rate: float, attempt: int = 1):
+    def _do_speed_ui(self, rate: float, vid: int = 1, attempt: int = 1):
         """倍速只走点击：点播放器上的倍速按钮（1.00x / X 1.0）→ 点菜单里最接近目标的那一档。
         绝不用视频 API 改 playbackRate（站点按自己认的倍速记进度）。
 
@@ -1518,8 +1567,8 @@ class Agent(QObject):
 
         def read_rate(cb):
             self.browser.js_async(
-                "(() => { const v = document.querySelector('video');"
-                " return v ? (Math.round(v.playbackRate * 100) / 100) : 0; })()",
+                _vid_js("(() => { const v = document.querySelector('video');"
+                        " return v ? (Math.round(v.playbackRate * 100) / 100) : 0; })()", vid),
                 cb, self._on_io_error)
 
         def finish(rvf, how):
@@ -1536,10 +1585,10 @@ class Agent(QObject):
                 finish(rvf, "点界面")
             elif attempt < 2:
                 self.log.emit("倍速没生效（当前 %s，目标 %.2f），换一种点法再来" % (rvf, rate), "warn")
-                QTimer.singleShot(400, lambda: self._do_speed_ui(rate, attempt + 1))
+                QTimer.singleShot(400, lambda: self._do_speed_ui(rate, vid, attempt + 1))
             else:
                 self.log.emit("倍速两种点法都没生效（当前 %s），先用着" % rvf, "warn")
-                self.browser.js_async(SPEED_DIAG_JS, lambda r: (self.log.emit(
+                self.browser.js_async(_vid_js(SPEED_DIAG_JS, vid), lambda r: (self.log.emit(
                     "倍速诊断：" + str(r)[:600], "warn"), release(), self._after(800)),
                     self._on_io_error)
 
@@ -1559,12 +1608,12 @@ class Agent(QObject):
                         finish(rvf, "控件点击")
                     elif attempt < 2:
                         self.log.emit("控件点击没生效（当前 %s），再来一轮" % rvf, "warn")
-                        QTimer.singleShot(400, lambda: self._do_speed_ui(rate, attempt + 1))
+                        QTimer.singleShot(400, lambda: self._do_speed_ui(rate, vid, attempt + 1))
                     else:
                         after_verify(rvf)
                 QTimer.singleShot(500, lambda: read_rate(after_read))
 
-            self.browser.js_async(RATE_CLICK_JS % rate, after_dom, self._on_io_error)
+            self.browser.js_async(_vid_js(RATE_CLICK_JS % rate, vid), after_dom, self._on_io_error)
 
         def after_pick(res):
             info = js_json(res)
@@ -1593,10 +1642,10 @@ class Agent(QObject):
             self.browser.click_async(
                 info["x"], info["y"],
                 lambda ok: QTimer.singleShot(800, lambda: self.browser.js_async(
-                    RATE_ITEM_JS % rate, after_pick, self._on_io_error)),
+                    _vid_js(RATE_ITEM_JS % rate, vid), after_pick, self._on_io_error)),
                 self._on_io_error)
 
-        self.browser.js_async(SPEED_BTN_JS, after_open, self._on_io_error)
+        self.browser.js_async(_vid_js(SPEED_BTN_JS, vid), after_open, self._on_io_error)
 
     def _do_scroll(self, act: dict):
         direction = str(act.get("direction") or "down")
