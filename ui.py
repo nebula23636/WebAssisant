@@ -41,6 +41,18 @@ DATA_DIR = USER_DIR / "data"
 RUNS_DIR = USER_DIR / "runs"
 SETTINGS = USER_DIR / "settings.json"
 GUIDE_MARK = USER_DIR / ".guide_seen"
+SEEN_VERSION_MARK = USER_DIR / ".seen_version"     # 记着用户看过的版本号，换版本后弹一次更新公告
+
+WHATS_NEW_TEXT = """【本次更新】
+1. 反检测进一步增强：新增拉取 Edge 浏览器的历史记录和 cookie（保存的账号访问凭据等），用于自动登录、让环境更真实，降低被检测概率。
+2. 新增「修改本地凭据保存位置」功能：设置、cookie、运行记录可以换到别的目录。
+3. 新增 OpenCode Go / OpenCode Zen（模型服务提供方，类似 DeepSeek）的 API 调用支持。之前没支持是因为通过 OpenCode 调模型必须在请求头里加会话 ID，访问方式跟别家稍有不同。
+
+【更多说明】
+· 本软件是用支持视觉的模型（如 DeepSeek）截图内置浏览器画面、标注按钮等元素，
+  再结合你写的提示词、视觉标注以及页面代码，让模型决定怎么操作。
+  为了尽量多支持不同平台和网页，所有判断都交给模型，所以这个版本的 token 消耗会偏大一些，后续会优化。
+· 目前自动化操作还不太稳定，建议偶尔看一眼，免得挂了一段时间什么都没干成。"""
 
 
 def _ensure_dirs():
@@ -283,7 +295,7 @@ class MainWindow(QMainWindow):
             pass
         self.statusBar().showMessage("就绪")
         QTimer.singleShot(400, self.maybe_load_start_page)
-        QTimer.singleShot(900, self.maybe_show_guide)
+        QTimer.singleShot(900, self._startup_dialogs)
         QTimer.singleShot(2500, self._maybe_auto_update)
 
     # ---------------- 浏览器
@@ -594,6 +606,38 @@ class MainWindow(QMainWindow):
         return panel
 
     # ---------------- 设置读写
+
+    def _startup_dialogs(self):
+        """启动后串行弹：首次使用说明 → 更新公告（版本变了弹一次，新用户第一次也弹）。"""
+        self.maybe_show_guide()
+        self.maybe_show_whats_new()
+
+    def maybe_show_whats_new(self):
+        if self._selftest:
+            return
+        try:
+            from updater import APP_VERSION
+        except Exception:
+            return
+        try:
+            seen = SEEN_VERSION_MARK.read_text(encoding="utf-8").strip() if SEEN_VERSION_MARK.exists() else ""
+        except Exception:
+            seen = ""
+        if seen == APP_VERSION:
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle("更新公告 · v%s" % APP_VERSION)
+        box.setIcon(QMessageBox.Information)
+        box.setText("WebPilot 已更新到 v%s" % APP_VERSION if seen else "欢迎使用 WebPilot v%s" % APP_VERSION)
+        box.setInformativeText(WHATS_NEW_TEXT)
+        box.setStandardButtons(QMessageBox.Ok)
+        box.button(QMessageBox.Ok).setText("知道了")
+        box.exec()
+        try:
+            SEEN_VERSION_MARK.write_text(APP_VERSION, encoding="utf-8")
+        except Exception:
+            pass
+        self.append_log("更新公告 v%s 已确认" % APP_VERSION, "dim")
 
     def maybe_show_guide(self):
         if self._selftest or getattr(self, "_guide_shown", False):
