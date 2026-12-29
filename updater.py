@@ -24,7 +24,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-APP_VERSION = "1.0.9"
+APP_VERSION = "1.0.10"
 REPO = "nebula23636/WebAssisant"
 API_LATEST = "https://api.github.com/repos/%s/releases/latest" % REPO
 ASSET_PREFIX = "WebPilot"
