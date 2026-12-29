@@ -65,6 +65,16 @@ WebPilot · DeepSeek 视觉浏览器自动化  v1.1（WebView2 / Edge 内核）
   纯视觉坐标：      不给元素表，模型直接看图输出 bbox(0-1000)，点中心。
                     适合视频控件、canvas、图片地图等没有 DOM 的区域。
 
+【数据存哪 / 换数据目录】
+  默认都在 %LOCALAPPDATA%\WebPilot：settings.json（设置+API Key）、data\cookies.json（登录态）、
+  data\wv2（浏览器 profile，可重建）、runs（每次运行的截图/日志）、update（更新包）、backup。
+  想换位置（比如放到 D 盘或 U 盘）有 3 种办法，优先级从高到低：
+    1) 环境变量 WEBPILOT_DATA_DIR=目录
+    2) 程序目录（WebPilot.exe 旁边）的 data_dir.txt，第一行写目录路径
+    3) 界面右下角「数据目录」按钮：选新目录 → 可选把设置/cookie/运行记录复制过去 → 自动写
+       data_dir.txt → 问你要不要立刻重启（重启后生效；浏览器 profile wv2 不复制，会自动重建）。
+  程序目录里只放程序本身（exe、_internal、使用说明.txt），不放任何用户数据。
+
 【接口提供商 / API Key】
   面板「提供商」可选：DeepSeek 官方 / OpenCode Go / OpenCode Zen / 自定义（选完自动填接口地址+默认模型）。
     · DeepSeek 官方：https://api.deepseek.com        环境变量 DEEPSEEK_API_KEY      默认模型 deepseek-flash

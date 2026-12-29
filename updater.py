@@ -24,7 +24,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-APP_VERSION = "1.0.6"
+APP_VERSION = "1.0.7"
 REPO = "nebula23636/WebAssisant"
 API_LATEST = "https://api.github.com/repos/%s/releases/latest" % REPO
 ASSET_PREFIX = "WebPilot"
@@ -121,7 +121,11 @@ def download(url: str, dest: Path, progress=None, timeout: float = 60.0) -> Path
 
 
 def update_dir() -> Path:
-    base = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "WebPilot" / "update"
+    try:
+        from paths import user_dir
+        base = user_dir() / "update"
+    except Exception:
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "WebPilot" / "update"
     base.mkdir(parents=True, exist_ok=True)
     return base
 

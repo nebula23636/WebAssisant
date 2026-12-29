@@ -31,21 +31,12 @@ PROVIDERS = [
     ("自定义", "custom", "", "", ""),
 ]
 
-# 程序目录（exe/源码）只放程序，用户数据单独放 %LOCALAPPDATA%\WebPilot
-if getattr(sys, "frozen", False):
-    APP_DIR = Path(sys.executable).resolve().parent
-else:
-    APP_DIR = Path(__file__).resolve().parent
+# 程序目录（exe/源码）只放程序；设置/cookie/运行记录放「数据目录」，
+# 数据目录可配置：环境变量 WEBPILOT_DATA_DIR > 程序目录下 data_dir.txt > %LOCALAPPDATA%\WebPilot
+from paths import app_dir as _paths_app_dir, user_dir as _paths_user_dir  # noqa: E402
 
-
-def _user_root() -> Path:
-    base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
-    if base:
-        return Path(base) / "WebPilot"
-    return Path.home() / ".webpilot"
-
-
-USER_DIR = _user_root()
+APP_DIR = _paths_app_dir()
+USER_DIR = _paths_user_dir()
 DATA_DIR = USER_DIR / "data"
 RUNS_DIR = USER_DIR / "runs"
 SETTINGS = USER_DIR / "settings.json"
@@ -89,7 +80,7 @@ def load_dotenv_key(var: str = "DEEPSEEK_API_KEY") -> str:
     if key:
         return key
     cand = [
-        Path(os.environ.get("LOCALAPPDATA", "")) / "WebPilot" / ".env",
+        USER_DIR / ".env",
         Path(os.environ.get("LOCALAPPDATA", "")) / "hermes" / ".env",
         Path.home() / ".deepseek" / ".env",
     ]
@@ -555,6 +546,12 @@ class MainWindow(QMainWindow):
         self.btn_start.clicked.connect(self.start_run)
         self.btn_stop.clicked.connect(lambda: self.agent and self.agent.stop("用户点击停止"))
         self.btn_open_dir.clicked.connect(self.open_run_dir)
+        self.btn_data_dir = QToolButton()
+        self.btn_data_dir.setText("数据目录")
+        self.btn_data_dir.setFixedHeight(34)
+        self.btn_data_dir.setToolTip("设置 / cookie / 运行记录存在哪：%s\n点这里可以换到别的目录" % USER_DIR)
+        self.btn_data_dir.clicked.connect(self.change_data_dir)
+        btns.addWidget(self.btn_data_dir, 1)
         btns.addWidget(self.btn_start, 3)
         btns.addWidget(self.btn_stop, 1)
         btns.addWidget(self.btn_help, 1)
@@ -1091,6 +1088,100 @@ class MainWindow(QMainWindow):
                 st.update(stage="dl_err", error=str(exc)[:120])
 
         threading.Thread(target=job, daemon=True).start()
+
+    # ---------------- 数据目录（可配置存储位置）
+
+    def change_data_dir(self):
+        from paths import config_file, save_data_dir
+        cur = str(USER_DIR)
+        d = QFileDialog.getExistingDirectory(self, "选择数据目录（设置 / cookie / 运行记录）", cur)
+        if not d:
+            return
+        newdir = Path(d)
+        try:
+            if newdir.resolve() == USER_DIR.resolve():
+                QMessageBox.information(self, "数据目录", "还是当前目录，没变。")
+                return
+        except Exception:
+            pass
+        try:
+            newdir.mkdir(parents=True, exist_ok=True)
+        except Exception as exc:
+            QMessageBox.warning(self, "数据目录", "建不了这个目录：%s" % exc)
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle("更改数据目录")
+        box.setText("新的数据目录：\n%s\n\n要不要把现在的内容（settings.json、cookies.json（登录态）、runs 运行记录）\n"
+                    "复制过去？\n（浏览器 profile wv2 不复制，重开自动重建；选「不复制」就是干净的新目录。）" % newdir)
+        box.setStandardButtons(QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel)
+        box.button(QMessageBox.Yes).setText("复制并切换")
+        box.button(QMessageBox.No).setText("不复制，直接切换")
+        r = box.exec()
+        if r == QMessageBox.Cancel:
+            return
+        if r == QMessageBox.Yes:
+            try:
+                n = self._copy_user_data(newdir)
+                self.append_log("已复制 %d 个文件到新数据目录" % n, "ok")
+            except Exception as exc:
+                self.append_log("复制数据失败：%s" % exc, "warn")
+                QMessageBox.warning(self, "数据目录", "复制失败：%s\n没有修改设置。" % exc)
+                return
+        try:
+            save_data_dir(str(newdir))
+        except Exception as exc:
+            QMessageBox.warning(self, "数据目录", "写 %s 失败：%s" % (config_file(), exc))
+            return
+        self.append_log("数据目录已改为 %s（重启后生效）" % newdir, "ok")
+        if QMessageBox.question(self, "数据目录已更改",
+                                "已写入 %s\n\n重启 WebPilot 后生效，现在重启吗？" % config_file(),
+                                QMessageBox.Yes | QMessageBox.No) == QMessageBox.Yes:
+            self._restart_app()
+        else:
+            self.append_log("下次启动会用新数据目录：%s" % newdir, "dim")
+
+    @staticmethod
+    def _copy_user_data(dst: Path) -> int:
+        n = 0
+        dst.mkdir(parents=True, exist_ok=True)
+        src = USER_DIR / "settings.json"
+        if src.exists():
+            shutil.copy2(src, dst / "settings.json")
+            n += 1
+        src_data = USER_DIR / "data"
+        if src_data.is_dir():
+            (dst / "data").mkdir(exist_ok=True)
+            for p in src_data.iterdir():
+                if p.is_file():
+                    shutil.copy2(p, dst / "data" / p.name)
+                    n += 1
+        src_runs = USER_DIR / "runs"
+        if src_runs.is_dir():
+            for p in src_runs.rglob("*"):
+                if p.is_file():
+                    t = dst / "runs" / p.relative_to(src_runs)
+                    t.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(p, t)
+                    n += 1
+        return n
+
+    def _restart_app(self):
+        import subprocess
+        if getattr(sys, "frozen", False):
+            args = [sys.executable]
+        else:
+            args = [sys.executable, str(APP_DIR / "run.py")]
+        try:
+            # 旧进程 closeEvent 里 0.8s 后强杀自己；等 2 秒再拉新实例，避开单实例互斥
+            inner = 'timeout /t 2 /nobreak >nul & start "" ' + " ".join('"%s"' % a for a in args)
+            subprocess.Popen(["cmd", "/c", inner],
+                             creationflags=0x08000000 | 0x00000008,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             stdin=subprocess.DEVNULL)
+        except Exception as exc:
+            self.append_log("重启失败，请手动重开：%s" % exc, "warn")
+            return
+        QTimer.singleShot(200, self.close)
 
     def open_run_dir(self):
         target = self.last_run_dir or RUNS_DIR
