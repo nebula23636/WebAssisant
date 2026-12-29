@@ -38,6 +38,7 @@ class AgentConfig:
     confirm_each: bool = False
     max_image_width: int = 1400
     run_dir: Path | None = None
+    session_id: str = ""           # opencode go/zen 需要：每个对话一个稳定的 x-opencode-session
 
 
 SYSTEM_PROMPT = """你是一个在真实浏览器里替用户操作网页的「视觉操作员」，你的输入是网页截图和 DOM 元素表。
@@ -863,6 +864,15 @@ class DeepSeekClient(QObject):
         req = QNetworkRequest(QUrl(cfg.base_url.rstrip("/") + "/chat/completions"))
         req.setHeader(QNetworkRequest.ContentTypeHeader, "application/json")
         req.setRawHeader(b"Authorization", ("Bearer " + cfg.api_key).encode("utf-8"))
+        # opencode go/zen 要求客户端带上自己的 UA + 每个对话一个稳定的会话 id（x-opencode-session），
+        # 不带直接 400 MissingSessionID（见 https://opencode.ai/docs/console/go/）
+        try:
+            from updater import APP_VERSION as _ver
+        except Exception:
+            _ver = "1.0"
+        req.setRawHeader(b"User-Agent", ("WebPilot/" + _ver).encode("utf-8"))
+        if "opencode.ai" in (cfg.base_url or "") and cfg.session_id:
+            req.setRawHeader(b"x-opencode-session", cfg.session_id.encode("utf-8"))
         req.setTransferTimeout(180000)
         think = cfg.thinking
         if think is None:
@@ -966,6 +976,9 @@ class Agent(QObject):
         if self.running:
             return
         self.cfg = cfg
+        if not self.cfg.session_id:
+            import uuid as _uuid
+            self.cfg.session_id = str(_uuid.uuid4())
         self.task = task.strip()
         self.running = True
         self.step = 0

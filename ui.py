@@ -23,6 +23,14 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QForm
 
 from core import DEFAULT_BASE_URL, DEFAULT_MODEL, Agent, AgentConfig, fmt_clock
 
+# 接口提供商：显示名, key, base_url, 环境变量, 默认模型
+PROVIDERS = [
+    ("DeepSeek 官方", "deepseek", "https://api.deepseek.com", "DEEPSEEK_API_KEY", "deepseek-flash"),
+    ("OpenCode Go", "opencode-go", "https://opencode.ai/zen/go/v1", "OPENCODE_GO_API_KEY", "deepseek-v4.1-flash"),
+    ("OpenCode Zen", "opencode-zen", "https://opencode.ai/zen/v1", "OPENCODE_ZEN_API_KEY", "deepseek-v4.1-flash"),
+    ("自定义", "custom", "", "", ""),
+]
+
 # 程序目录（exe/源码）只放程序，用户数据单独放 %LOCALAPPDATA%\WebPilot
 if getattr(sys, "frozen", False):
     APP_DIR = Path(sys.executable).resolve().parent
@@ -76,19 +84,20 @@ EXAMPLE_TASK = ("例：在搜索框输入“今日天气”，点搜索，然后
                 "写清楚：要做什么动作 + 要拿到什么结果。")
 
 
-def load_dotenv_key() -> str:
-    key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+def load_dotenv_key(var: str = "DEEPSEEK_API_KEY") -> str:
+    key = os.environ.get(var, "").strip()
     if key:
         return key
     cand = [
         Path(os.environ.get("LOCALAPPDATA", "")) / "WebPilot" / ".env",
+        Path(os.environ.get("LOCALAPPDATA", "")) / "hermes" / ".env",
         Path.home() / ".deepseek" / ".env",
     ]
     for p in cand:
         try:
             if p.exists():
                 for line in p.read_text(encoding="utf-8", errors="ignore").splitlines():
-                    if line.strip().startswith("DEEPSEEK_API_KEY="):
+                    if line.strip().startswith(var + "="):
                         v = line.split("=", 1)[1].strip().strip('"').strip("'")
                         if v:
                             return v
@@ -413,6 +422,15 @@ class MainWindow(QMainWindow):
         self.key_edit.setPlaceholderText("留空则自动读取环境变量 DEEPSEEK_API_KEY")
         self.base_edit = QLineEdit(DEFAULT_BASE_URL)
         self.model_edit = QLineEdit(DEFAULT_MODEL)
+        self.combo_provider = QComboBox()
+        for _label, _key, _url, _env, _model in PROVIDERS:
+            self.combo_provider.addItem(_label, _key)
+        self.combo_provider.setToolTip(
+            "接口提供商：选完自动填接口地址和默认模型；Key 留空按对应环境变量读。\n"
+            "OpenCode Go / Zen 会自动带 x-opencode-session 请求头（每个任务一个会话 id）")
+        self._prov_editing = False
+        self.combo_provider.currentIndexChanged.connect(self._on_provider_changed)
+        form.addRow("提供商", self.combo_provider)
         form.addRow("API Key", self.key_edit)
         row = QHBoxLayout()
         row.setSpacing(6)
@@ -744,11 +762,46 @@ class MainWindow(QMainWindow):
         finally:
             self._prof_busy = False
 
+    def _provider_spec(self, key):
+        for p in PROVIDERS:
+            if p[1] == key:
+                return p
+        return PROVIDERS[0]
+
+    def _apply_provider(self, key, fill_url: bool = True):
+        """选提供商：改地址 / 默认模型 / Key 的环境变量提示（fill_url=False 只改提示不改地址）。"""
+        label, pkey, url, env, model = self._provider_spec(key)
+        self._prov_editing = True
+        try:
+            i = self.combo_provider.findData(pkey)
+            if i >= 0:
+                self.combo_provider.setCurrentIndex(i)
+        finally:
+            self._prov_editing = False
+        if pkey != "custom" and fill_url:
+            self.base_edit.setText(url)
+            cur = self.model_edit.text().strip()
+            known = [m for _l, _k, _u, _e, m in PROVIDERS if m]
+            if not cur or cur in known:
+                self.model_edit.setText(model)
+        if env:
+            self.key_edit.setPlaceholderText("留空则自动读取环境变量 %s" % env)
+
+    def _on_provider_changed(self, _idx: int):
+        if getattr(self, "_prov_editing", False):
+            return
+        self._apply_provider(self.combo_provider.currentData())
+
     def _apply_settings(self):
         s = self.settings
         self.key_edit.setText(s.get("api_key", ""))
         self.base_edit.setText(s.get("base_url", DEFAULT_BASE_URL))
         self.model_edit.setText(s.get("model", DEFAULT_MODEL))
+        prov = s.get("provider") or ""
+        if not prov:
+            bu = (s.get("base_url") or "").strip()
+            prov = ("opencode-go" if "/zen/go/" in bu else "opencode-zen" if "/zen/" in bu else "deepseek")
+        self._apply_provider(prov, fill_url=False)
         self.spin_steps.setValue(int(s.get("max_steps", 20)))
         self.spin_delay.setValue(int(s.get("step_delay_ms", 900)))
         auto_wait = bool(s.get("auto_wait", True))
@@ -799,6 +852,7 @@ class MainWindow(QMainWindow):
             "api_key": self.key_edit.text().strip(),
             "base_url": self.base_edit.text().strip() or DEFAULT_BASE_URL,
             "model": self.model_edit.text().strip() or DEFAULT_MODEL,
+            "provider": self.combo_provider.currentData(),
             "max_steps": self.spin_steps.value(),
             "step_delay_ms": self.spin_delay.value(),
             "auto_wait": self.chk_auto_wait.isChecked(),
@@ -827,9 +881,12 @@ class MainWindow(QMainWindow):
         if not task:
             QMessageBox.information(self, "缺少任务要求", "请先填写任务要求，例如：在搜索框输入“今日天气”，点搜索，读出第一条结果。")
             return
-        key = self.key_edit.text().strip() or load_dotenv_key()
+        _prov = self._provider_spec(self.combo_provider.currentData())
+        _env = _prov[3] or "DEEPSEEK_API_KEY"
+        key = self.key_edit.text().strip() or load_dotenv_key(_env)
         if not key:
-            QMessageBox.warning(self, "缺少 API Key", "没有找到 DeepSeek API Key。\n请在上方填写，或设置环境变量 DEEPSEEK_API_KEY。")
+            QMessageBox.warning(self, "缺少 API Key",
+                                "没有找到 %s 的 API Key。\n请在上方填写，或设置环境变量 %s。" % (_prov[0], _env))
             return
         if not self.url_edit.text().strip():
             QMessageBox.information(self, "缺少网址", "请先填写网址并点“打开”。")

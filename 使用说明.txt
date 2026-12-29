@@ -65,9 +65,16 @@ WebPilot · DeepSeek 视觉浏览器自动化  v1.1（WebView2 / Edge 内核）
   纯视觉坐标：      不给元素表，模型直接看图输出 bbox(0-1000)，点中心。
                     适合视频控件、canvas、图片地图等没有 DOM 的区域。
 
-【API Key】
-  留空自动读取环境变量 DEEPSEEK_API_KEY（也支持 %LOCALAPPDATA%\WebPilot\.env）；
-  也可以直接填在输入框（会保存在 %USERPROFILE%\.webpilot\settings.json）。
+【接口提供商 / API Key】
+  面板「提供商」可选：DeepSeek 官方 / OpenCode Go / OpenCode Zen / 自定义（选完自动填接口地址+默认模型）。
+    · DeepSeek 官方：https://api.deepseek.com        环境变量 DEEPSEEK_API_KEY      默认模型 deepseek-flash
+    · OpenCode Go ：https://opencode.ai/zen/go/v1     环境变量 OPENCODE_GO_API_KEY  默认模型 deepseek-v4.1-flash
+    · OpenCode Zen：https://opencode.ai/zen/v1        环境变量 OPENCODE_ZEN_API_KEY 默认模型 deepseek-v4.1-flash
+  OpenCode Go / Zen 的请求会自动带上：
+    · User-Agent: WebPilot/x.y.z
+    · x-opencode-session: <每个任务一个 uuid>   （不带会 400 MissingSessionID）
+  Key 留空时按上面的环境变量读，也读 %LOCALAPPDATA%\WebPilot\.env 和 %LOCALAPPDATA%\hermes\.env；
+  也可以直接填在输入框（保存在 %LOCALAPPDATA%\WebPilot\settings.json）。
 
 【视频控制条】
   「保持视频进度条/控制条显示」默认勾选：每 1.5 秒在视频上抖一下鼠标，
