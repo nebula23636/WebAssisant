@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 import os, sys, ctypes, time, json
+import ctypes.wintypes
 from pathlib import Path
 from urllib.parse import quote_plus, urlsplit
-from PySide6.QtCore import Qt, QSize, QTimer, QUrl, QPoint, QSignalBlocker
+from PySide6.QtCore import QEvent, Qt, QSize, QTimer, QUrl, QPoint, QSignalBlocker
 from PySide6.QtGui import (
     QIcon,
     QPalette,
@@ -78,11 +79,13 @@ DEFAULT_BOOKMARKS = [
     {"name": "百度", "url": "https://www.baidu.com/"},
     {"name": "必应", "url": "https://cn.bing.com/"},
 ]
-WHATS_NEW_TEXT = """【本次更新 · v1.2.0】
-1. 新增「网页收藏」：任务面板顶部多了一排收藏按钮，点一下直接跳转到对应网页。
-   「＋ 收藏」可添加当前网页或任意网址（填名称 + 网址）；右键收藏可删除。收藏保存在设置里。
-2. 默认界面改为明亮主题；任务面板右上角 ☀ / ☾ 仍可随时切到暗色（方舟风），选择会被记住。
-3. 修复自动更新安装失败（%d format 报错）——从本版开始自动更新可以正常安装。
+WHATS_NEW_TEXT = """【本次更新 · v1.3.0】
+1. 无边框窗口：去掉系统标题栏，任务面板右上角自绘了 最小化 — / 最大化 □ / 关闭 ✕ 三个按钮（关闭悬停变红）。
+   按住面板顶部空白（或 V 标 / WebAssistant 字样）可拖动窗口，双击切换最大化/还原；窗口四周边缘仍可拖拽缩放，
+   Windows 11 下保留系统圆角与阴影。面板收起时可用 Ctrl+B 显示回来，或用 Alt+F4 关闭。
+2. 新软件图标：白底 V/ 标（多尺寸 ico，任务栏/桌面/标题栏统一）。
+3. 修复明亮主题下提示框（tooltip）还是黑底灰字看不清的问题（滚动区单独设了样式表导致提示框没套上应用的亮色样式）。
+4. v1.2.x 内容：默认明亮主题（右上角 ☀/☾ 切换）、网页收藏栏（点击跳转 / ＋收藏 / 右键删除）、自动更新修复。
 
 【更多说明】
 · 本软件用支持视觉的模型（如 DeepSeek）截图内置浏览器画面、标注按钮等元素，
@@ -111,6 +114,20 @@ def load_dotenv_key(var: str) -> str:
         except Exception:
             pass
     return ""
+
+
+class _RECT(ctypes.Structure):
+    _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long),
+                ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+
+
+class _NCCALC(ctypes.Structure):
+    _fields_ = [("rgrc", _RECT * 3), ("lppos", ctypes.c_void_p)]
+
+
+class _MONINFO(ctypes.Structure):
+    _fields_ = [("cbSize", ctypes.c_ulong), ("rcMonitor", _RECT),
+                ("rcWork", _RECT), ("dwFlags", ctypes.c_ulong)]
 
 
 def normalize_bookmark_url(text: str) -> str:
@@ -387,6 +404,146 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(900, self._startup_dialogs)
         QTimer.singleShot(2500, self._maybe_auto_update)
 
+    # ---------------- 无边框窗口（自绘标题栏按钮 / 拖拽 / 圆角） ----------------
+
+    def nativeEvent(self, eventType, message):
+        """WM_NCCALCSIZE：把客户区扩到整个窗口（去掉系统标题栏，但保留系统缩放/阴影/圆角）。"""
+        if sys.platform == "win32" and eventType == b"windows_generic_MSG":
+            try:
+                msg = ctypes.wintypes.MSG.from_address(int(message))
+                if msg.message == 0x0084:                     # WM_NCHITTEST：自己做边缘缩放
+                    if not self.isMaximized():
+                        try:
+                            x = ctypes.c_short(msg.lParam & 0xFFFF).value
+                            y = ctypes.c_short((msg.lParam >> 16) & 0xFFFF).value
+                            u = ctypes.windll.user32
+                            u.GetWindowRect.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+                            r = _RECT()
+                            u.GetWindowRect(msg.hWnd, ctypes.byref(r))
+                            m = 7                     # 边缘热区（物理像素）
+                            left = x < r.left + m
+                            right = x >= r.right - m
+                            top = y < r.top + m
+                            bottom = y >= r.bottom - m
+                            if top and left:
+                                return True, 13   # HTTOPLEFT
+                            if top and right:
+                                return True, 14   # HTTOPRIGHT
+                            if bottom and left:
+                                return True, 16   # HTBOTTOMLEFT
+                            if bottom and right:
+                                return True, 17   # HTBOTTOMRIGHT
+                            if left:
+                                return True, 10   # HTLEFT
+                            if right:
+                                return True, 11   # HTRIGHT
+                            if top:
+                                return True, 12   # HTTOP
+                            if bottom:
+                                return True, 15   # HTBOTTOM
+                        except Exception:
+                            pass
+                if msg.message == 0x0083 and msg.wParam:      # WM_NCCALCSIZE (TRUE)
+                    hwnd = msg.hWnd
+                    u = ctypes.windll.user32
+                    u.IsZoomed.argtypes = [ctypes.c_void_p]
+                    u.GetWindowRect.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+                    u.MonitorFromWindow.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+                    u.MonitorFromWindow.restype = ctypes.c_void_p
+                    u.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+                    if u.IsZoomed(hwnd):
+                        mon = u.MonitorFromWindow(hwnd, 2)     # MONITOR_DEFAULTTONEAREST
+                        mi = _MONINFO()
+                        mi.cbSize = ctypes.sizeof(_MONINFO)
+                        u.GetMonitorInfoW(mon, ctypes.byref(mi))
+                        rc = mi.rcWork
+                    else:
+                        rc = _RECT()
+                        u.GetWindowRect(hwnd, ctypes.byref(rc))
+                    params = ctypes.cast(msg.lParam, ctypes.POINTER(_NCCALC)).contents
+                    params.rgrc[0] = rc
+                    return True, 0
+            except Exception:
+                pass
+        return super().nativeEvent(eventType, message)
+
+    def _win_button(self, text, tip, slot, obj_name="winBtn"):
+        b = QToolButton()
+        b.setObjectName(obj_name)
+        b.setText(text)
+        b.setToolTip(tip)
+        b.setFixedSize(30, 24)
+        b.setCursor(Qt.PointingHandCursor)
+        b.setFocusPolicy(Qt.NoFocus)
+        b.clicked.connect(slot)
+        return b
+
+    def _win_min(self):
+        self.showMinimized()
+
+    def _toggle_max(self):
+        if self.isMaximized():
+            self.showNormal()
+        else:
+            self.showMaximized()
+
+    def _win_close(self):
+        self.close()
+
+    def _install_drag(self, *widgets):
+        self._drag_targets = list(getattr(self, "_drag_targets", [])) + list(widgets)
+        self._drag_off = None
+        for w in widgets:
+            if w is not None:
+                w.installEventFilter(self)
+
+    @staticmethod
+    def _cursor_xy():
+        pt = ctypes.wintypes.POINT()
+        ctypes.windll.user32.GetCursorPos(ctypes.byref(pt))
+        return pt.x, pt.y
+
+    def eventFilter(self, obj, ev):
+        if obj in getattr(self, "_drag_targets", ()):
+            et = ev.type()
+            if et == QEvent.MouseButtonDblClick and ev.button() == Qt.LeftButton:
+                self._toggle_max()
+                return True
+            if et == QEvent.MouseButtonPress and ev.button() == Qt.LeftButton:
+                if not self.isMaximized():
+                    try:
+                        hwnd = int(self.winId())
+                        u = ctypes.windll.user32
+                        u.SetWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int,
+                                                   ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+                        r = ctypes.wintypes.RECT()
+                        u.GetWindowRect(hwnd, ctypes.byref(r))
+                        cx, cy = self._cursor_xy()
+                        self._drag_off = (cx - r.left, cy - r.top, hwnd)   # 物理像素偏移
+                    except Exception:
+                        self._drag_off = None
+                return True
+            if et == QEvent.MouseMove and (ev.buttons() & Qt.LeftButton):
+                if self._drag_off is not None and not self.isMaximized():
+                    try:
+                        dx, dy, hwnd = self._drag_off
+                        cx, cy = self._cursor_xy()
+                        ctypes.windll.user32.SetWindowPos(hwnd, None, cx - dx, cy - dy, 0, 0,
+                                                          0x0001 | 0x0004)   # NOSIZE | NOZORDER
+                    except Exception:
+                        pass
+                return True
+            if et == QEvent.MouseButtonRelease:
+                self._drag_off = None
+                return True
+        return super().eventFilter(obj, ev)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.WindowStateChange and hasattr(self, "btn_win_max"):
+            self.btn_win_max.setText("❐" if self.isMaximized() else "□")
+            self.btn_win_max.setToolTip("还原" if self.isMaximized() else "最大化")
+
     def showEvent(self, event):
         super().showEvent(event)
         self._apply_titlebar()
@@ -396,8 +553,8 @@ class MainWindow(QMainWindow):
         if sys.platform == "win32" and QApplication.platformName() == "windows":
             try:
                 fn = ctypes.windll.dwmapi.DwmSetWindowAttribute
-                rows = ([(20, 1), (35, 0x1D1A17)] if getattr(self, "_theme", "dark") == "dark"
-                        else [(20, 0), (35, 0xFFFFFF), (36, 0x25201A)])
+                rows = ([(20, 1), (35, 0x1D1A17), (33, 2)] if getattr(self, "_theme", "dark") == "dark"
+                        else [(20, 0), (35, 0xFFFFFF), (36, 0x25201A), (33, 2)])
                 for attr, n in rows:
                     val = ctypes.c_int(n)
                     fn(int(self.winId()), attr, ctypes.byref(val), 4)
@@ -543,22 +700,32 @@ class MainWindow(QMainWindow):
         top.setObjectName("strip")
         top.setFixedHeight(58)
         t = QHBoxLayout(top)
-        t.setContentsMargins(20, 0, 17, 0)
-        t.setSpacing(9)
+        t.setContentsMargins(18, 0, 10, 0)
+        t.setSpacing(5)
         self.brand_mark = QLabel()
+        self.brand_mark.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self.brand_mark.setPixmap(icon("mark").pixmap(QSize(25, 25), self.devicePixelRatioF()))
         t.addWidget(self.brand_mark)
-        t.addWidget(label("WebAssistant", "brand"))
+        self.brand_text = label("WebAssistant", "brand")
+        self.brand_text.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        t.addWidget(self.brand_text)
         t.addStretch()
         _dark_now = getattr(self, "_theme", "dark") == "dark"
         self.btn_theme = tool("sun" if _dark_now else "moon",
                               "切换到明亮主题" if _dark_now else "切换到暗色主题（方舟风）",
-                              self._toggle_theme, 32, 19)
+                              self._toggle_theme, 28, 17)
         t.addWidget(self.btn_theme)
-        self.btn_help = tool("help", "使用说明  F1", self.show_guide, 32, 19)
-        self.btn_settings = tool("settings", "设置  Ctrl + ,", self.open_settings, 32, 20)
+        self.btn_help = tool("help", "使用说明  F1", self.show_guide, 28, 17)
+        self.btn_settings = tool("settings", "设置  Ctrl + ,", self.open_settings, 28, 18)
         t.addWidget(self.btn_help)
         t.addWidget(self.btn_settings)
+        self.btn_win_min = self._win_button("—", "最小化", self._win_min)
+        self.btn_win_max = self._win_button("□", "最大化", self._toggle_max)
+        self.btn_win_close = self._win_button("✕", "关闭", self._win_close, "winClose")
+        for b in (self.btn_win_min, self.btn_win_max, self.btn_win_close):
+            t.addWidget(b)
+        self._title_strip = top
+        self._install_drag(top, self.brand_mark, self.brand_text)
         outer.addWidget(top)
         outer.addWidget(self._bookmark_bar())
         self.pages = QStackedWidget()
@@ -850,16 +1017,13 @@ class MainWindow(QMainWindow):
         h.setContentsMargins(16, 3, 14, 3)
         h.setSpacing(6)
         self.bm_scroll = QScrollArea()
+        self.bm_scroll.setObjectName("bmScroll")
         self.bm_scroll.setFrameShape(QFrame.NoFrame)
         self.bm_scroll.setWidgetResizable(True)
         self.bm_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.bm_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.bm_scroll.setStyleSheet(
-            "QScrollArea{background:transparent;border:0;}"
-            "QScrollArea>QWidget>QWidget{background:transparent;}"
-        )
         self.bm_inner = QWidget()
-        self.bm_inner.setStyleSheet("background:transparent;")
+        self.bm_inner.setObjectName("bmInner")
         self.bm_layout = QHBoxLayout(self.bm_inner)
         self.bm_layout.setContentsMargins(0, 0, 0, 0)
         self.bm_layout.setSpacing(6)

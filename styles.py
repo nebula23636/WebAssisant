@@ -25,7 +25,7 @@ _DARK_QSS = """
 QWidget { color:#e6eaeb; font:14px 'Microsoft YaHei UI'; selection-color:#13171a; selection-background-color:#ffdf60; }
 QMainWindow,QDialog,QMessageBox,QWidget#panel,QScrollArea,QWidget#surface {background:#1b1e21; border:0;}
 QLabel, QCheckBox, QStackedWidget {background:transparent; border:0;}
-QLabel#brand {font:700 19px 'Bahnschrift'; color:#f2f4f5;}
+QLabel#brand {font:700 18px 'Bahnschrift'; color:#f2f4f5;}
 QLabel#heading {font:700 23px 'Microsoft YaHei UI';color:#f4f6f7;}
 QLabel#micro {font:600 11px 'Bahnschrift';letter-spacing:1.6px;color:#a1a9af;}
 QLabel#section {font:600 15px 'Microsoft YaHei UI';color:#eef0f0;}
@@ -106,12 +106,19 @@ QPushButton#bmChip:hover {border-color:#ffda42; color:#fff;}
 QPushButton#bmChip:pressed {background:#121518;}
 QPushButton#bmAdd {background:transparent; color:#a1a9ad; border:1px dashed #4a5257; border-radius:2px; padding:3px 9px; font-size:12px;}
 QPushButton#bmAdd:hover {color:#ffda42; border-color:#ffda42;}
+QScrollArea#bmScroll, QWidget#bmInner {background:transparent; border:0;}
+QToolButton#winBtn {background:transparent; border:none; border-radius:2px; color:#cfd6da; font:12px 'Segoe UI Symbol','Microsoft YaHei UI'; padding:0;}
+QToolButton#winBtn:hover {background:#2f363b; color:#ffffff;}
+QToolButton#winBtn:pressed {background:#23292d;}
+QToolButton#winClose {background:transparent; border:none; border-radius:2px; color:#cfd6da; font:12px 'Segoe UI Symbol','Microsoft YaHei UI'; padding:0;}
+QToolButton#winClose:hover {background:#e81123; color:#ffffff;}
+QToolButton#winClose:pressed {background:#c50f1f; color:#ffffff;}
 """
 _LIGHT_QSS = """
 QWidget { color:#20282c; font:14px 'Microsoft YaHei UI'; selection-color:#161c21; selection-background-color:#ffe47e; }
 QMainWindow, QDialog, QMessageBox, QWidget#panel, QScrollArea, QWidget#surface { background:#fafbfb; border:0; }
 QLabel, QCheckBox, QStackedWidget {background:transparent; border:0;}
-QLabel#brand {font:700 20px 'Bahnschrift';color:#141b20;}
+QLabel#brand {font:700 18px 'Bahnschrift';color:#141b20;}
 QLabel#brand[compact="true"] {font-size:15px;}
 QLabel#heading {font:700 23px 'Microsoft YaHei UI';color:#151d21;}
 QLabel#micro {font:600 11px 'Bahnschrift';letter-spacing:1.6px;color:#56646c;}
@@ -194,6 +201,13 @@ QPushButton#bmChip:hover {border-color:#b08a1e; background:#fff8e1; color:#151c2
 QPushButton#bmChip:pressed {background:#ffe9a8;}
 QPushButton#bmAdd {background:transparent; color:#5a676e; border:1px dashed #aeb9be; border-radius:2px; padding:3px 9px; font-size:12px;}
 QPushButton#bmAdd:hover {color:#7a5600; border-color:#b08a1e; background:#fff8e1;}
+QScrollArea#bmScroll, QWidget#bmInner {background:transparent; border:0;}
+QToolButton#winBtn {background:transparent; border:none; border-radius:2px; color:#37444b; font:12px 'Segoe UI Symbol','Microsoft YaHei UI'; padding:0;}
+QToolButton#winBtn:hover {background:#e4eaed; color:#151c21;}
+QToolButton#winBtn:pressed {background:#d5dde0;}
+QToolButton#winClose {background:transparent; border:none; border-radius:2px; color:#37444b; font:12px 'Segoe UI Symbol','Microsoft YaHei UI'; padding:0;}
+QToolButton#winClose:hover {background:#e81123; color:#ffffff;}
+QToolButton#winClose:pressed {background:#c50f1f; color:#ffffff;}
 """
 
 THEMES = {
