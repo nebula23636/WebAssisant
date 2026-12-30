@@ -11,11 +11,8 @@ import base64
 import ctypes
 import json
 import os
-import re
 import sys
-import random
 import threading
-import time
 from ctypes import wintypes
 from pathlib import Path
 
@@ -99,12 +96,7 @@ KEEP_CSS_JS = r"""
 WATCH_JS = r"""
 (() => {
   if (window.__wpWatch) return;
-  // 用不可枚举属性挂到 window 上：Object.keys(window) 里看不到 __wp*
-  try {
-    Object.defineProperty(window, '__wpWatch',
-      {value: {n: 0, kind: '', url: location.href, ts: Date.now()},
-       writable: true, configurable: true, enumerable: false});
-  } catch (e) { window.__wpWatch = {n: 0, kind: '', url: location.href, ts: Date.now()}; }
+  window.__wpWatch = {n: 0, kind: '', url: location.href, ts: Date.now()};
   let last = 0;
   const bump = (kind) => {
     const now = Date.now();
@@ -161,173 +153,6 @@ WATCH_JS = r"""
 })();
 """
 
-OPEN_SHIM_JS = r"""
-(() => {
-  if (window.__wpOpenShim) return;
-  try {
-    Object.defineProperty(window, '__wpOpenShim',
-      {value: true, writable: true, configurable: true, enumerable: false});
-  } catch (e) { window.__wpOpenShim = true; }
-  // 记住“作业/考试”列表地址：答题页里的“返回作业考试”是靠 window.close() / opener 回列表的，
-  // 我们现在是同页打开，没有真新窗口，得把这两种调用翻译成“回列表”，否则按钮看着像点不动。
-  try {
-    const remember = () => {
-      const h = location.href;
-      if (h.indexOf('webExamList') >= 0 && h.indexOf('dohomework') < 0) {
-        sessionStorage.setItem('__wpFromUrl', h);
-      }
-    };
-    remember();
-    window.addEventListener('hashchange', remember);
-  } catch (e) {}
-  try {
-    window.close = function () {
-      try {
-        const back = sessionStorage.getItem('__wpFromUrl');
-        if (back) {
-          location.replace(back);
-          // 列表是 SPA，光换 hash 会把答题页的遮罩/状态留在 DOM 里（页面发灰、点不动），
-          // 稍等一拍再硬刷新一次，拿一份干净的列表页。
-          setTimeout(function () { try { location.reload(); } catch (e) {} }, 600);
-          return;
-        }
-        if (document.referrer) { location.href = document.referrer; return; }
-        history.back();
-      } catch (e) {}
-    };
-  } catch (e) {}
-  try {
-    Object.defineProperty(window, 'opener', {
-      configurable: true,
-      get() {
-        return {
-          closed: false, focus() {}, close() {},
-          location: {
-            get href() { return location.href; },
-            set href(u) { location.href = String(u); },
-            replace(u) { location.replace(String(u)); },
-          },
-        };
-      },
-    });
-  } catch (e) {}
-  // 站点常用两种写法：window.open(url) 和 window.open() 然后往新窗口里写表单/改 location。
-  // 两种都接管成“在当前视图里完成”，自动化上下文和登录态都不会丢。
-  function makeFake() {
-    let buf = '';
-    function flush() {
-      if (!buf) return;
-      const html = buf; buf = '';
-      try {
-        const tmp = document.createElement('div');
-        tmp.innerHTML = html;
-        const f = tmp.querySelector('form');
-        if (f) { document.body.appendChild(f); f.submit(); return; }
-        const a = tmp.querySelector('a[href]');
-        if (a) location.href = a.href;
-      } catch (e) { window.__wpShimErr = String(e); }
-    }
-    const doc = {
-      write(h) { buf += h; }, writeln(h) { buf += h + '\n'; }, close() { flush(); },
-      open() { return doc; }, body: {}, head: {}, documentElement: {},
-      createElement(t) { return document.createElement(t); },
-      getElementById() { return null; }, querySelector() { return null; },
-      addEventListener() {}, removeEventListener() {},
-    };
-    const w = { closed: false, close() { }, focus() { }, blur() { }, opener: window,
-                frames: [], postMessage() { }, document: doc,
-                addEventListener() { }, removeEventListener() { } };
-    try {
-      Object.defineProperty(w, 'location', {
-        get() { return window.location; },
-        set(u) { try { location.href = String(u); } catch (e) {} },
-        configurable: true,
-      });
-    } catch (e) {}
-    return w;
-  }
-  const orig = window.open;
-  window.open = function (url, name, feat) {
-    try {
-      const u = String(url || '');
-      if (u && u !== 'about:blank' && !/^javascript:/i.test(u)) {
-        window.__wpOpened = u;
-        location.href = u;
-        return makeFake();
-      }
-      window.__wpOpened = '(blank)';
-      return makeFake();
-    } catch (e) {
-      try { return orig ? orig.apply(window, arguments) : null; } catch (e2) { return null; }
-    }
-  };
-})();
-"""
-
-NO_UNLOAD_JS = r"""
-(function () {
-  try {
-    var stop = function (e) { try { e.stopImmediatePropagation(); } catch (_) {} };
-    window.addEventListener('beforeunload', stop, true);
-    window.addEventListener('unload', stop, true);
-    try {
-      Object.defineProperty(window, 'onbeforeunload', {
-        configurable: true,
-        get: function () { return null; },
-        set: function (v) { /* 忽略页面的离开确认 */ }
-      });
-    } catch (_) {}
-  } catch (_) {}
-})();
-"""
-
-HIDE_FP_JS = r"""
-(() => {
-  try {
-    const c = window.chrome;
-    if (c && 'webview' in c) { try { delete c.webview; } catch (e) {} }
-    if (c && 'webview' in c) {
-      try { Object.defineProperty(c, 'webview', {get: () => undefined, configurable: true, enumerable: false}); } catch (e) {}
-    }
-    if (c && window.chrome && 'webview' in window.chrome) { try { delete window.chrome.webview; } catch (e) {} }
-  } catch (e) {}
-  // Client Hints 的品牌列表里带着 "Microsoft Edge WebView2"，普通 Edge 没有这个品牌。
-  // 注意：官方的 userAgentData 对象是只读的（在实例上 defineProperty 不生效），要盖在 Navigator.prototype 上
-  try {
-    const uad = navigator.userAgentData;
-    if (uad && Array.isArray(uad.brands)) {
-      const brands = uad.brands
-        .filter(b => !/webview/i.test(b.brand || ''))
-        .map(b => ({brand: b.brand, version: b.version}));
-      const fake = {
-        brands: brands, mobile: uad.mobile, platform: uad.platform,
-        getHighEntropyValues: (hints) => uad.getHighEntropyValues(hints).then(v => { v.brands = brands; return v; }),
-        toJSON() { return {brands: brands, mobile: uad.mobile, platform: uad.platform}; },
-      };
-      Object.defineProperty(Navigator.prototype, 'userAgentData', {get: () => fake, configurable: true});
-    }
-  } catch (e) {}
-  // WebView2 是嵌在窗口里的：outerWidth/outerHeight 和 inner 相等很显眼，补上标签栏/地址栏的高度
-  try {
-    Object.defineProperty(window, 'outerWidth', {get() { return window.innerWidth + 0; }, configurable: true});
-    Object.defineProperty(window, 'outerHeight', {get() { return window.innerHeight + 88; }, configurable: true});
-  } catch (e) {}
-})();
-"""
-
-FIND_VIDEO_JS = r"""
-(() => {
-  const vs = Array.from(document.querySelectorAll('video')).filter(v => {
-    const r = v.getBoundingClientRect();
-    return r.width > 80 && r.height > 50 && r.bottom > 0 && r.top < innerHeight;
-  });
-  if (!vs.length) return null;
-  const r = vs[0].getBoundingClientRect();
-  return {x: r.left + r.width / 2, y: r.top + r.height - Math.max(14, r.height * 0.06)};
-})()
-"""
-
-
 KEYCODES = {
     "Enter": 13, "Tab": 9, "Escape": 27, "Space": 32,
     "ArrowUp": 38, "ArrowDown": 40, "ArrowLeft": 37, "ArrowRight": 39,
@@ -352,18 +177,7 @@ class _DotNetThread(threading.Thread):
         self.url = ""
         self.title = ""
         self.loading = False
-        self.hide_fp = True
-        self.mouse = None          # 虚拟鼠标当前位置（CSS px）
-        self.home = None           # 微动的中心点（最后一次点击/驻留的位置）
-        self.dvx = 0.0
-        self.dvy = 0.0
-        self.vw = 1200.0
-        self.vh = 800.0
-        self.mouse_lock = threading.RLock()
         self._closing = False
-        self.hold_mouse = False          # True 时冻结虚拟鼠标微动（点菜单期间用，微动会把菜单弄收起）
-        self._cookies_path = os.path.join(os.path.dirname(self.data_dir), "cookies.json")
-        self._last_cookie_save = 0.0
 
     # ---------- 线程主体
 
@@ -371,9 +185,8 @@ class _DotNetThread(threading.Thread):
         try:
             ctypes.windll.ole32.CoInitializeEx(None, 0x2)  # COINIT_APARTMENTTHREADED
             _load_dotnet()
-            from System import Action, String, Uri
-            from System.Threading.Tasks import Task, TaskScheduler
-            from System.Windows.Forms import (Application, AutoScaleMode, DockStyle, Form,
+            from System.Threading.Tasks import TaskScheduler
+            from System.Windows.Forms import (Application, DockStyle, Form,
                                               FormBorderStyle, FormStartPosition)
             from Microsoft.Web.WebView2.WinForms import CoreWebView2CreationProperties, WebView2
 
@@ -383,7 +196,7 @@ class _DotNetThread(threading.Thread):
             form.StartPosition = FormStartPosition.Manual
             form.Location = __import__("System.Drawing", fromlist=["Point"]).Point(-3000, -3000)
             form.Width, form.Height = 1000, 720
-            form.Text = "WebAssistantBrowser"
+            form.Text = "webassistant"
 
             wv = WebView2()
             wv.Dock = DockStyle.Fill
@@ -408,6 +221,7 @@ class _DotNetThread(threading.Thread):
             Application.Run(form)
         except Exception as exc:  # pragma: no cover
             self.error = f"{type(exc).__name__}: {exc}"
+            self.on_event("failed", self.error)
             self.ready.set()
 
     # ---------- 初始化与事件（都在 WinForms 线程）
@@ -416,6 +230,7 @@ class _DotNetThread(threading.Thread):
         if not args.IsSuccess or args.InitializationException is not None:
             self.error = str(args.InitializationException) or "WebView2 初始化失败"
             self.ready.set()
+            self.on_event("failed", self.error)
             return
         core = self.wv.CoreWebView2
         self.core = core
@@ -433,181 +248,13 @@ class _DotNetThread(threading.Thread):
         core.NewWindowRequested += self._on_new_window
         core.ProcessFailed += self._on_process_failed
         self._apply_watch()
-        self._apply_dialogs(core)
-        self._apply_noguard(core)
-        self._apply_hide_fp()
-        self._apply_emulation()
-        self._load_saved_cookies()
         self.ready.set()
         self.on_event("ready", None)
-
-    def _load_saved_cookies(self):
-        """启动时把上次落盘的 cookie 灌回 WebView2。
-
-        WebView2 被看门狗 TerminateProcess 强杀时来不及把 cookie 写进 profile，
-        不补这一步，每次关窗再开都要重新登录。"""
-        try:
-            if not os.path.exists(self._cookies_path):
-                return 0
-            with open(self._cookies_path, "r", encoding="utf-8") as f:
-                cookies = json.load(f)
-            if not isinstance(cookies, list) or not cookies:
-                return 0
-            from Microsoft.Web.WebView2.Core import CoreWebView2CookieSameSiteKind
-            cm = self.core.CookieManager
-            n = 0
-            for c in cookies:
-                try:
-                    name = str(c.get("name") or "")
-                    if not name:
-                        continue
-                    ck = cm.CreateCookie(name, str(c.get("value") or ""),
-                                         str(c.get("domain") or ""), str(c.get("path") or "/") or "/")
-                    try:
-                        ck.IsHttpOnly = bool(c.get("httpOnly"))
-                    except Exception:
-                        pass
-                    try:
-                        ck.IsSecure = bool(c.get("secure"))
-                    except Exception:
-                        pass
-                    try:
-                        exp = float(c.get("expires") or -1)
-                        if exp > 0:
-                            ck.Expires = exp
-                    except Exception:
-                        pass
-                    try:
-                        ss = str(c.get("sameSite") or "").strip()
-                        if ss in ("None", "Lax", "Strict"):
-                            ck.SameSite = getattr(CoreWebView2CookieSameSiteKind, ss)
-                    except Exception:
-                        pass
-                    cm.AddOrUpdateCookie(ck)
-                    n += 1
-                except Exception:
-                    pass
-            if n:
-                self.on_event("cookies", "restored %d" % n)
-            return n
-        except Exception:
-            return 0
-
-    def save_cookies(self):
-        """把当前所有 cookie 写到 data/cookies.json（会话 cookie 也存，expires<=0 的照样记）。"""
-        try:
-            if self.core is None:
-                return 0
-            res = self.cdp("Network.getAllCookies", {}, timeout=8)
-            cookies = (res or {}).get("cookies") or []
-            if not cookies:
-                return 0
-            tmp = self._cookies_path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(cookies, f, ensure_ascii=False)
-            os.replace(tmp, self._cookies_path)
-            return len(cookies)
-        except Exception:
-            return 0
 
     def _apply_watch(self):
         """装页面变化监视器：弹窗/遮罩/视频结束/换页 都记到 window.__wpWatch。"""
         try:
             self.core.AddScriptToExecuteOnDocumentCreatedAsync(WATCH_JS)
-        except Exception:
-            pass
-        try:
-            self.core.AddScriptToExecuteOnDocumentCreatedAsync(OPEN_SHIM_JS)
-        except Exception:
-            pass
-
-    def _apply_noguard(self, core):
-        """页面注册 beforeunload 时，刷新会弹「重新加载站点？」，把整个 WebView2 卡死。
-        文档创建前就挂一个 capture 监听，把页面自己的 beforeunload 拦掉。"""
-        try:
-            core.AddScriptToExecuteOnDocumentCreatedAsync(NO_UNLOAD_JS)
-        except Exception:
-            pass
-
-    def _apply_dialogs(self, core):
-        """原生 alert/confirm/beforeunload 自动点掉，并当成一次变化事件上报。"""
-        try:
-            core.CallDevToolsProtocolMethodAsync("Page.enable", "{}")
-            core.DevToolsProtocolEventReceived += self._on_cdp_event
-        except Exception:
-            pass
-        try:
-            # beforeunload（「重新加载站点？你所做的更改可能未保存」）CDP 的
-            # Page.handleJavaScriptDialog 关不掉，一弹出来整条 CDP 都被堵死（Task 超时）。
-            # WebView2 自己的 ScriptDialogOpening 能接住它，Accept() 就是「继续重新加载」。
-            core.ScriptDialogOpening += self._on_script_dialog
-        except Exception as exc:
-            self.on_event("dialogs_err", str(exc)[:80])
-
-    def _on_script_dialog(self, sender, args):
-        try:
-            kind = str(getattr(args, "Kind", "") or "")
-            self.on_event("dialog", kind)
-            args.Accept()
-        except Exception:
-            pass
-
-    def _on_cdp_event(self, sender, args):
-        try:
-            if args.EventName == "Page.javascriptDialogOpening":
-                self.core.CallDevToolsProtocolMethodAsync(
-                    "Page.handleJavaScriptDialog", '{"accept": true}')
-                self.on_event("dialog", None)
-        except Exception:
-            pass
-
-    def set_hide_fp(self, on: bool):
-        self.hide_fp = bool(on)
-        self._apply_hide_fp()
-
-    def _apply_hide_fp(self):
-        """抹掉 WebView2 指纹 window.chrome.webview（普通 Edge 没有这个对象）。"""
-        if not self.hide_fp:
-            return
-        try:
-            self.core.AddScriptToExecuteOnDocumentCreatedAsync(HIDE_FP_JS)
-        except Exception:
-            pass
-
-    def _apply_emulation(self):
-        """后台运行辅助：让页面认为自己在前台，避免站点把点击/播放当“非激活”忽略。"""
-        # Client Hints 请求头（Sec-CH-UA）里带着 "Microsoft Edge WebView2" 品牌：
-        # 页面 JS 改不了请求头，只有 CDP 的 Emulation.setUserAgentOverride 能改。
-        # 用带 userAgentMetadata 的覆盖把它换成普通 Edge 的品牌列表。
-        if self.hide_fp:
-            try:
-                ua = str(self.core.Settings.UserAgent or "")
-                m = re.search(r"Chrome/(\d+)", ua)
-                major = int(m.group(1)) if m else 159
-                ver = "%d.0.0.0" % major
-                meta = {
-                    "brands": [{"brand": "Chromium", "version": str(major)},
-                               {"brand": "Not/A)Brand", "version": "8"},
-                               {"brand": "Microsoft Edge", "version": str(major)}],
-                    "fullVersionList": [{"brand": "Chromium", "version": ver},
-                                        {"brand": "Not/A)Brand", "version": "8.0.0.0"},
-                                        {"brand": "Microsoft Edge", "version": ver}],
-                    "platform": "Windows", "platformVersion": "19.0.0", "architecture": "x86",
-                    "model": "", "mobile": False, "bitness": "64", "wow64": False,
-                }
-                self.core.CallDevToolsProtocolMethodAsync(
-                    "Emulation.setUserAgentOverride",
-                    json.dumps({"userAgent": ua, "userAgentMetadata": meta}))
-            except Exception:
-                pass
-        try:
-            self.core.CallDevToolsProtocolMethodAsync(
-                "Emulation.setFocusEmulationEnabled", '{"enabled": true}')
-        except Exception:
-            pass
-        try:
-            self.core.CallDevToolsProtocolMethodAsync(
-                "Page.setWebLifecycleState", '{"state": "active"}')
         except Exception:
             pass
 
@@ -617,19 +264,11 @@ class _DotNetThread(threading.Thread):
 
     def _on_nav_done(self, sender, args):
         self.loading = False
-        self._apply_emulation()
         try:
             self.url = str(sender.Source)
         except Exception:
             pass
         self.on_event("finished", bool(args.IsSuccess))
-        # 每次页面加载完顺手存一次 cookie（节流 6 秒，开新线程避免堵 UI 线程）
-        try:
-            if time.time() - self._last_cookie_save > 6:
-                self._last_cookie_save = time.time()
-                threading.Thread(target=self.save_cookies, daemon=True).start()
-        except Exception:
-            pass
 
     def _on_source(self, sender, args):
         try:
@@ -651,7 +290,6 @@ class _DotNetThread(threading.Thread):
             args.Handled = True
             uri = str(args.Uri)
             if not uri or uri == "about:blank" or uri.startswith("javascript:"):
-                # 空白窗口：页面脚本会往里写内容，垫片已接管；千万别把当前页导航成 about:blank
                 self.on_event("newwindow", "(blank)")
                 return
             self.on_event("newwindow", uri)
@@ -718,23 +356,13 @@ class _DotNetThread(threading.Thread):
         self._invoke(lambda: self.core.Navigate(url))
 
     def go_back(self):
-        self._invoke(lambda: self.core.GoBack())
+        self._invoke(lambda: self.core.GoBack() if self.core.CanGoBack else None)
 
     def go_forward(self):
-        self._invoke(lambda: self.core.GoForward())
+        self._invoke(lambda: self.core.GoForward() if self.core.CanGoForward else None)
 
     def reload(self):
-        """刷新。URL 带 # 的 SPA 直接 Reload()；不带的用 Navigate(url)（地址栏式 GET 重开），
-        否则 POST 结果页 Reload 会弹「重新加载站点？」原生框，WebView2 直接被堵死。"""
-        url = ""
-        try:
-            url = self.core.Source or ""
-        except Exception:
-            url = ""
-        if url.startswith("http") and "#" not in url:
-            self._invoke(lambda: self.core.Navigate(url))
-        else:
-            self._invoke(lambda: self.core.Reload())
+        self._invoke(lambda: self.core.Reload())
 
     def js(self, script: str, timeout=25):
         raw = self._await_task(lambda: self.wv.ExecuteScriptAsync(script), timeout)
@@ -765,123 +393,13 @@ class _DotNetThread(threading.Thread):
             raise RuntimeError("截图解码失败")
         return img
 
-    # ---------- 虚拟鼠标 ----------
-
-    def _init_mouse(self):
-        if self.mouse is not None:
-            return
-        vp = self.js("({w: innerWidth, h: innerHeight})") or {}
-        w = float(vp.get("w") or 1200)
-        h = float(vp.get("h") or 800)
-        self.vw, self.vh = w, h
-        import random as _r
-        self.mouse = (_r.uniform(w * 0.3, w * 0.7), _r.uniform(h * 0.3, h * 0.7))
-        self.home = self.mouse
-
-    def _move_path(self, tx: float, ty: float):
-        """二次贝塞尔曲线 + smoothstep + 抖动，从当前位置走到目标。"""
-        import math
-        import random as _r
-        x0, y0 = self.mouse
-        dx, dy = tx - x0, ty - y0
-        dist = math.hypot(dx, dy)
-        steps = max(6, min(26, int(dist / 28) + _r.randint(4, 9)))
-        if dist < 2:
-            return [(tx, ty)]
-        # 控制点放在连线中点的垂直方向，随机偏移形成弧度
-        off = _r.uniform(-0.22, 0.22) * dist
-        cx = (x0 + tx) / 2 - (dy / dist) * off
-        cy = (y0 + ty) / 2 + (dx / dist) * off
-        pts = []
-        for i in range(1, steps + 1):
-            t = i / steps
-            e = t * t * (3.0 - 2.0 * t)
-            px = (1 - e) ** 2 * x0 + 2 * (1 - e) * e * cx + e * e * tx
-            py = (1 - e) ** 2 * y0 + 2 * (1 - e) * e * cy + e * e * ty
-            pts.append((px + _r.uniform(-0.7, 0.7), py + _r.uniform(-0.7, 0.7)))
-        return pts
-
-    def move_to(self, tx: float, ty: float):
-        import random as _r
-        with self.mouse_lock:
-            self._move_to_locked(float(tx), float(ty))
-
-    def _move_to_locked(self, tx: float, ty: float):
-        import random as _r
-        self._init_mouse()
-        for px, py in self._move_path(float(tx), float(ty)):
-            self.cdp("Input.dispatchMouseEvent",
-                     {"type": "mouseMoved", "x": px, "y": py, "button": "none", "buttons": 0})
-            time.sleep(_r.uniform(0.008, 0.022))
-            self.mouse = (float(tx), float(ty))
-            self.home = self.mouse
-
-    def drift(self):
-        """连续微动：带惯性的一小步（<3px），围着 home 点缓慢游走。"""
-        if self.hold_mouse:
-            return
-        import random as _r
-        with self.mouse_lock:
-            self._init_mouse()
-            x, y = self.mouse
-            hx, hy = self.home or (x, y)
-            self.dvx = self.dvx * 0.80 + _r.uniform(-1.0, 1.0)
-            self.dvy = self.dvy * 0.80 + _r.uniform(-0.8, 0.8)
-            sp = (self.dvx ** 2 + self.dvy ** 2) ** 0.5
-            if sp > 3.2:
-                self.dvx *= 3.2 / sp
-                self.dvy *= 3.2 / sp
-            nx, ny = x + self.dvx, y + self.dvy
-            dx, dy = nx - hx, ny - hy
-            if dx * dx + dy * dy > 29.0 * 29.0:      # 离得太远就往回收
-                self.dvx -= dx * 0.06
-                self.dvy -= dy * 0.06
-                nx, ny = x + self.dvx, y + self.dvy
-            nx = min(max(nx, 2.0), self.vw - 2.0)
-            ny = min(max(ny, 2.0), self.vh - 2.0)
-            self.cdp("Input.dispatchMouseEvent",
-                     {"type": "mouseMoved", "x": nx, "y": ny, "button": "none", "buttons": 0})
-            self.mouse = (nx, ny)
-
-    def idle_move(self):
-        """空闲时在当前位置附近微动几像素，保持“鼠标一直活着”。"""
-        import random as _r
-        with self.mouse_lock:
-            self._idle_move_locked()
-
-    def _idle_move_locked(self):
-        if self.hold_mouse:
-            return
-        import random as _r
-        if self.mouse is None:
-            return
-        x, y = self.mouse
-        for _ in range(_r.randint(1, 2)):
-            x += _r.uniform(-4, 4)
-            y += _r.uniform(-3, 3)
-            self.cdp("Input.dispatchMouseEvent",
-                     {"type": "mouseMoved", "x": x, "y": y, "button": "none", "buttons": 0})
-            time.sleep(_r.uniform(0.04, 0.16))
-        self.mouse = (x, y)
-
     def wheel(self, x: float, y: float, dy: float):
-        import random as _r
-        with self.mouse_lock:
-            self._move_to_locked(float(x), float(y))
-            time.sleep(_r.uniform(0.04, 0.12))
-            self.cdp("Input.dispatchMouseEvent", {
-                "type": "mouseWheel", "x": float(x), "y": float(y),
-                "deltaX": 0, "deltaY": float(dy), "button": "none", "buttons": 0})
+        self.cdp('Input.dispatchMouseEvent', dict(type='mouseWheel', x=x, y=y, deltaX=0, deltaY=dy))
 
     def click(self, x: float, y: float):
-        import random as _r
-        with self.mouse_lock:
-            self._move_to_locked(float(x), float(y))
-            time.sleep(_r.uniform(0.05, 0.14))
-            base = {"x": float(x), "y": float(y), "button": "left", "clickCount": 1}
-            self.cdp("Input.dispatchMouseEvent", dict(base, type="mouseMoved", button="none", buttons=0))
-            self.cdp("Input.dispatchMouseEvent", dict(base, type="mousePressed", buttons=1))
-            self.cdp("Input.dispatchMouseEvent", dict(base, type="mouseReleased", buttons=0))
+        base = dict(x=float(x), y=float(y), button='left', clickCount=1)
+        self.cdp('Input.dispatchMouseEvent', dict(base, type='mousePressed', buttons=1))
+        self.cdp('Input.dispatchMouseEvent', dict(base, type='mouseReleased', buttons=0))
 
     def type_text(self, text: str, enter: bool = False):
         self.cdp("Input.insertText", {"text": text})
@@ -918,6 +436,8 @@ class _DotNetThread(threading.Thread):
     def shutdown(self):
         """异步关闭 WinForms 窗体：form.Invoke 在消息循环停住时会永久阻塞，导致进程退不掉。"""
         self._closing = True
+        if self.form is None:
+            return
         try:
             from System import Action
             self.form.BeginInvoke(Action(lambda: self.form.Close()))
@@ -967,93 +487,24 @@ class Browser(QObject):
         self._ready = False
         self._pending_url = None
         self._keep_controls = False
-        self._hide_fp = True
-        self._idle_mouse = True
-        self._drift_on = False
-        self._keep_timer = QTimer(self)
-        self._keep_timer.setInterval(1500)
-        self._keep_timer.timeout.connect(self._keep_tick)
-        # 每 30 秒兜底存一次 cookie（页面加载完也会存），保证被强杀也能保住登录态
-        self._cookie_timer = QTimer(self)
-        self._cookie_timer.setInterval(30000)
-        self._cookie_timer.timeout.connect(self._cookie_tick)
-        self._idle_timer = QTimer(self)
-        self._idle_timer.setSingleShot(True)
-        self._idle_timer.timeout.connect(self._idle_tick)
-        # ready 是在 WebView2 线程里 emit 的，必须排队回 Qt 线程再启动 QTimer
-        self.ready.connect(self._start_idle_timer)
+        self.ready.connect(self._flush_navigation)
+        self.load_finished.connect(self._update_controls)
+
+    def _flush_navigation(self):
+        target, self._pending_url = self._pending_url, None
+        if target:
+            self.navigate(target)
+
+    def _update_controls(self, ok=True):
+        if ok and self._keep_controls and self._ready:
+            self._run(lambda: self._thread.js(KEEP_CSS_JS))
+
+    def set_keep_controls(self, on):
+        self._keep_controls = bool(on)
+        self._update_controls()
 
     def is_ready(self) -> bool:
         return self._ready
-
-    def set_hide_fp(self, on: bool):
-        self._hide_fp = bool(on)
-        if self._ready:
-            try:
-                self._thread._invoke(lambda: self._thread.set_hide_fp(on), timeout=5)
-            except Exception:
-                pass
-
-    def set_keep_controls(self, on: bool):
-        """让视频控制条/进度条一直显示：注入 CSS + 每 1.5 秒在视频上抖一下鼠标。"""
-        self._keep_controls = bool(on)
-        if not self._keep_controls:
-            self._keep_timer.stop()
-            return
-        self._keep_timer.start()
-        if self._ready:
-            self._run(lambda: self._thread.js(KEEP_CSS_JS))
-
-    def _start_idle_timer(self):
-        if self._idle_mouse:
-            self._idle_timer.start(random.randint(2500, 6000))
-
-    def set_idle_mouse(self, on: bool):
-        """虚拟鼠标空闲微动：页面一直能收到轻微的 mousemove。"""
-        self._idle_mouse = bool(on)
-        if self._idle_mouse and self._ready:
-            self._idle_timer.start(random.randint(2500, 6000))
-        else:
-            self._idle_timer.stop()
-
-    def set_drifting(self, on: bool):
-        """任务运行时让虚拟鼠标持续微动（模型思考/等待期间也不停）。"""
-        self._drift_on = bool(on)
-        if self._drift_on and self._ready:
-            self._idle_timer.start(random.randint(120, 320))
-
-    def _idle_tick(self):
-        if not self._idle_mouse or not self._ready:
-            return
-        if self._drift_on:
-            if not self._thread.mouse_lock.locked():      # 正在点/滚，让路
-                self._run(lambda: self._thread.drift())
-            self._idle_timer.start(random.randint(110, 300))
-        else:
-            if not self._thread.mouse_lock.locked():
-                self._run(lambda: self._thread.idle_move())
-            self._idle_timer.start(random.randint(2500, 6500))
-
-    def _cookie_tick(self):
-        if self._ready and self._thread.is_alive():
-            try:
-                self.save_cookies_async()
-            except Exception:
-                pass
-
-    def _keep_tick(self):
-        if not self._keep_controls or not self._ready:
-            return
-        self._run(self._keep_poke)
-
-    def _keep_poke(self):
-        """把虚拟鼠标真的驻留到视频控制条上：进度条保持显示，位置状态也一致。"""
-        if self._thread.mouse_lock.locked():     # 正在点/滚，别抢鼠标
-            return
-        rect = self._thread.js(FIND_VIDEO_JS)
-        if not rect:
-            return
-        self._thread.move_to(float(rect["x"]), float(rect["y"]))
 
     # ---------- 生命周期
 
@@ -1076,10 +527,6 @@ class Browser(QObject):
     def shutdown(self):
         self._keep_controls = False
         try:
-            self._keep_timer.stop()
-        except Exception:
-            pass
-        try:
             self._pool.clear()
             self._pool.waitForDone(1200)
         except Exception:
@@ -1094,28 +541,10 @@ class Browser(QObject):
     def _on_event(self, name, payload):
         if name == "ready":
             self._ready = True
-            if self._keep_controls:
-                self._run(lambda: self._thread.js(KEEP_CSS_JS))
-            if self._pending_url:
-                url, self._pending_url = self._pending_url, None
-                try:
-                    self._thread.navigate(url)
-                except Exception:
-                    pass
-            if self._idle_mouse:
-                self._idle_timer.start(random.randint(2500, 6000))
-            try:
-                self._cookie_timer.start()
-            except Exception:
-                pass
             self.ready.emit()
-        elif name == "dialog":
-            self.page_changed.emit("native")
         elif name == "started":
             self.load_started.emit()
         elif name == "finished":
-            if self._keep_controls:
-                self._run(lambda: self._thread.js(KEEP_CSS_JS))
             self.load_finished.emit(bool(payload))
         elif name == "url":
             self._url = payload or ""
@@ -1160,21 +589,12 @@ class Browser(QObject):
         if error:
             bridge.failed.connect(error)
         bridge.done.connect(bridge.deleteLater)
+        bridge.failed.connect(bridge.deleteLater)
         self._pool.start(_Job(fn, bridge))
         return bridge
 
     def js_async(self, script: str, callback, error=None):
         return self._run(lambda: self._thread.js(script), callback, error)
-
-    def hold_mouse(self, on: bool):
-        """冻结/恢复虚拟鼠标微动（点倍速菜单这类“移出就关闭”的浮层时用）。"""
-        try:
-            self._thread.hold_mouse = bool(on)
-        except Exception:
-            pass
-
-    def save_cookies_async(self, callback=None, error=None):
-        return self._run(lambda: self._thread.save_cookies(), callback, error)
 
     def shot_async(self, callback, error=None):
         return self._run(lambda: self._thread.screenshot(), callback, error)
@@ -1189,7 +609,6 @@ class Browser(QObject):
         return self._run(lambda: (self._thread.press(key), True)[1], callback, error)
 
     def wheel_async(self, x: float, y: float, dy: float, callback=None, error=None):
-        """先把虚拟鼠标滑到该点，再发滚轮：只会滚这个点下面的容器。"""
         def job():
             self._thread.wheel(float(x), float(y), float(dy))
             return True
@@ -1203,7 +622,7 @@ class BrowserView(QWidget):
         super().__init__(parent)
         self.setAttribute(Qt.WA_NativeWindow, True)
         self.setAttribute(Qt.WA_OpaquePaintEvent, True)
-        self.setStyleSheet("background:#0f1115;")
+        self.setStyleSheet("background:#eff3f5;")
         self.browser = Browser(data_dir, self)
         self._embedded = False
         self._embed_timer = QTimer(self)
@@ -1224,7 +643,7 @@ class BrowserView(QWidget):
         QTimer.singleShot(60, self._try_embed)
 
     def _on_fail(self, msg: str):
-        self.setStyleSheet("background:#3a1414;")
+        self.setStyleSheet("background:#fff3ed;")
         self.setToolTip("WebView2 启动失败：" + msg)
 
     def _try_embed(self):

@@ -64,7 +64,7 @@ from styles import (
     Launch,
 )
 from browser import BrowserView
-from paths import HOME, PROFILE, SETTINGS, RUNS, CONFIG_FILE, APP_DIR, DATA_DIR, COOKIES
+from paths import HOME, PROFILE, SETTINGS, RUNS, CONFIG_FILE, APP_DIR, DATA_DIR
 from core import Agent, AgentConfig, fmt_clock
 import shutil
 import threading
@@ -79,38 +79,26 @@ DEFAULT_BOOKMARKS = [
     {"name": "百度", "url": "https://www.baidu.com/"},
     {"name": "必应", "url": "https://cn.bing.com/"},
 ]
-WHATS_NEW_TEXT = """【本次更新 · v1.3.2】
-1. 修复点“关闭 ✕”后窗口卡死、标题栏显示「WebAssistant（未响应）」的问题：WebView2 / .NET 收尾偶尔会卡在 shutdown()，
-   现在关闭时会立刻挂一个 0.8 秒后强制退出进程的保护线程（配合原有的看门狗双保险），点关闭后会很快退出。
-2. 回顾：v1.3.1 修复最大化还原 / 最小化恢复后界面错位不重绘；v1.3.0 无边框圆角窗口（右上角自绘 — □ ✕、顶部拖动、
-   双击最大化、边缘缩放）+ 白底 V/ 新图标 + 修亮色提示框黑底。
-
-【更多说明】
-· 本软件用支持视觉的模型（如 DeepSeek）截图内置浏览器画面、标注按钮等元素，
-  再结合提示词、视觉标注和页面代码，让模型决定怎么操作；判断都交给模型，token 消耗会偏大。
-· 自动化操作还不算稳定，建议偶尔看一眼。
-· 从 Edge 获取 cookie 的功能可能不稳定，遇到浏览器插件异常请先停用。"""
+WHATS_NEW_TEXT = """【v1.4.0 · 模型用量优化】
+新方案默认用视觉标注，关闭历史截图。旧方案保留原有选择。
+纯 DOM 只发文字；按需视觉在文字不足时补图，额外请求计入上限。
+执行设置可限制请求次数和累计 Token。每次响应后核算 Token，可能超过阈值。
+任务面板显示请求、图片和已知用量；运行目录有 usage.jsonl 明细。
+新版不导入外部浏览器的登录数据。需要登录时请在内置浏览器中操作。"""
 
 
 def load_dotenv_key(var: str) -> str:
-    """API Key：先看环境变量，再找 .env（数据目录 / hermes / ~/.deepseek）。"""
+    """仅读取所选服务的环境变量或 WebAssistant 自己的数据目录。"""
     v = os.environ.get(var, "").strip()
     if v:
         return v
-    for p in (
-        HOME / ".env",
-        Path(os.environ.get("LOCALAPPDATA", "")) / "hermes" / ".env",
-        Path.home() / ".deepseek" / ".env",
-    ):
-        try:
-            if p.exists():
-                for line in p.read_text(encoding="utf-8", errors="ignore").splitlines():
-                    if line.strip().startswith(var + "="):
-                        val = line.split("=", 1)[1].strip().strip('"').strip("'")
-                        if val:
-                            return val
-        except Exception:
-            pass
+    try:
+        for line in (HOME / ".env").read_text(encoding="utf-8-sig").splitlines():
+            name, sep, value = line.partition("=")
+            if sep and name.strip() == var:
+                return value.strip().strip('"').strip("'")
+    except (OSError, UnicodeError):
+        pass
     return ""
 
 
@@ -184,7 +172,18 @@ PROVIDERS = [
 
 START = ASSETS / "start.html"
 START_URL = QUrl.fromLocalFile(str(START)).toString(QUrl.FullyEncoded)
-MODES = [("混合视觉", "hybrid"), ("视觉标注", "annotated"), ("元素列表", "dom"), ("纯视觉", "pure")]
+MODES = [
+    ("视觉标注", "annotated"), ("纯 DOM · 无图", "dom_only"), ("按需视觉", "adaptive"),
+    ("混合视觉", "hybrid"), ("元素表＋原图", "dom"), ("纯视觉", "pure"),
+]
+MODE_TIPS = {
+    "annotated": "一张标注图＋精简元素表，适合大部分点击操作。",
+    "dom_only": "只发送文字和元素编号，不截图、不发送图片。无法识别画布内容。",
+    "adaptive": "优先文字；缺少可读内容或模型请求看图时使用一张标注图。追加识别也计入预算。",
+    "hybrid": "发送标注图和原图。两图相同时只发一张。",
+    "dom": "原图＋含坐标的元素表，兼容原有的「元素列表」模式。",
+    "pure": "直接看图定位，不发元素表。深度思考为自动时采用服务商默认设置。",
+}
 
 
 def resolve(text):
@@ -327,7 +326,7 @@ class MainWindow(QMainWindow):
         self.last_ok = None
         self.last_run_dir = None
         self._shutting_down = False
-        self.setWindowTitle("WebAssistant")
+        self.setWindowTitle("webassistant")
         self.setWindowIcon(QIcon(str(ASSETS / "app.ico")))
         self.setMinimumSize(800, 550)
         available = QApplication.primaryScreen().availableGeometry()
@@ -345,25 +344,6 @@ class MainWindow(QMainWindow):
         self._upd_timer.setInterval(300)
         self._upd_timer.timeout.connect(self._poll_update)
         self._upd_state = None
-        self._edge_sync_running = False
-        self._edge_state = None
-        self._edge_ack = None
-        self._edge_sync_timer = QTimer(self)
-        self._edge_sync_timer.setInterval(500)
-        self._edge_sync_timer.timeout.connect(self._poll_edge_sync)
-        # 启动时把本机浏览器（Edge/Chrome）的 cookie / 历史同步进来：画像更真实，也省去反复登录
-        self._cookie_sync = None
-        try:
-            from localcookies import sync as _sync_cookies
-            self._cookie_sync = _sync_cookies(COOKIES)
-        except Exception as exc:
-            self._cookie_sync = {"error": str(exc)[:80]}
-        self._history_sync = None
-        try:
-            from localcookies import sync_history as _sync_history
-            self._history_sync = _sync_history(PROFILE / "EBWebView" / "Default" / "History")
-        except Exception as exc:
-            self._history_sync = {"error": str(exc)[:80]}
         self.split = QSplitter(Qt.Horizontal)
         self.split.setChildrenCollapsible(False)
         self.setCentralWidget(self.split)
@@ -399,7 +379,7 @@ class MainWindow(QMainWindow):
         self.browser.title_changed.connect(self.page_title)
         self.browser.navigate(START_URL)
         self.setFocus(Qt.OtherFocusReason)
-        QTimer.singleShot(900, self._startup_dialogs)
+        QTimer.singleShot(900, self.maybe_show_whats_new)
         QTimer.singleShot(2500, self._maybe_auto_update)
 
     # ---------------- 无边框窗口（自绘标题栏按钮 / 拖拽 / 圆角） ----------------
@@ -657,8 +637,8 @@ class MainWindow(QMainWindow):
     def page_title(self, title):
         title = str(title or "").strip()
         self.url_edit.setToolTip(title[:180])
-        self.setWindowTitle("WebAssistant · %s" % title[:40] if title and not is_start(self.browser.current_url())
-                            else "WebAssistant")
+        self.setWindowTitle("webassistant · %s" % title[:40] if title and not is_start(self.browser.current_url())
+                            else "webassistant")
 
     def engine_ready(self):
         for b in (self.btn_back, self.btn_forward, self.btn_refresh, self.btn_home):
@@ -701,7 +681,7 @@ class MainWindow(QMainWindow):
         self.brand_mark.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self.brand_mark.setPixmap(icon("mark").pixmap(QSize(25, 25), self.devicePixelRatioF()))
         t.addWidget(self.brand_mark)
-        self.brand_text = label("WebAssistant", "brand")
+        self.brand_text = label("webassistant", "brand")
         self.brand_text.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         t.addWidget(self.brand_text)
         t.addStretch()
@@ -767,6 +747,9 @@ class MainWindow(QMainWindow):
         v.addSpacing(16)
         self.combo_mode = Combo(MODES)
         self.combo_mode.setAccessibleName("识别模式")
+        for i, (_, mode) in enumerate(MODES):
+            self.combo_mode.setItemData(i, MODE_TIPS[mode], Qt.ToolTipRole)
+        self.combo_mode.currentIndexChanged.connect(self._mode_changed)
         self.spin_steps = Number(1, 300, 20, " 步")
         self.spin_steps.setAccessibleName("步数上限")
         self.spin_steps.valueChanged.connect(self.update_budget)
@@ -805,6 +788,11 @@ class MainWindow(QMainWindow):
         v.addSpacing(10)
         self.step_bar = self.progress(3)
         v.addWidget(self.step_bar)
+        self.usage_label = label("", "small")
+        self.usage_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.usage_label.setContentsMargins(0, 7, 0, 0)
+        self.usage_label.hide()
+        v.addWidget(self.usage_label)
         self.wait_area = QWidget()
         wait = col(self.wait_area, (0, 9, 0, 0), 6)
         self.wait_label = label("", "wait")
@@ -917,8 +905,22 @@ class MainWindow(QMainWindow):
         l.addSpacing(14)
         self.combo_think = Combo([("自动选择", "auto"), ("始终开启", "on"), ("始终关闭", "off")])
         form("深度思考", self.combo_think)
-        self.spin_replay = Number(0, 6, 2, " 张")
+        self.spin_replay = Number(0, 6, 0, " 张")
+        self.spin_replay.setSpecialValueText("关闭")
+        self.spin_replay.setToolTip("最多回放多少张历史截图。相同图片不会重复发送；回放使用低精度。")
         form("回放截图", self.spin_replay)
+        self.spin_requests = Number(0, 900, 0, " 次")
+        self.spin_requests.setSpecialValueText("跟随步数")
+        self.spin_requests.setToolTip("一次 HTTP 请求计一次，含重试和按需补图。0 表示与步数上限一致。")
+        form("请求上限", self.spin_requests)
+        self.spin_tokens = Number(0, 100_000_000, 0, "", 10000)
+        self.spin_tokens.setSpecialValueText("不限制")
+        self.spin_tokens.setToolTip("按服务商返回的总 Token 累计，达到上限后不再请求；单次可能超出。")
+        form("Token 上限", self.spin_tokens)
+        sub = label("重试和补图也计入请求次数。设置 Token 上限后，每次响应后核算；达到上限或用量未知时不再请求。", "small")
+        sub.setWordWrap(True)
+        l.addWidget(sub)
+        l.addSpacing(12)
         self.spin_delay = Number(200, 6000, 900, " ms", 100)
         form("动作间隔", self.spin_delay)
         self.chk_auto_wait = Check("由模型决定等待时长", True)
@@ -947,22 +949,6 @@ class MainWindow(QMainWindow):
                 None,
             )
         )
-        l.addSpacing(18)
-        l.addWidget(rule())
-        l.addSpacing(16)
-        l.addLayout(row(label("浏览器登录同步", "section"), None, label("LOGIN", "micro")))
-        l.addSpacing(8)
-        tip = label(
-            "一键从 Edge 同步 cookie：会临时关闭 Edge 的 App-Bound 加密并自动打开 Edge，"
-            "让你确认登录后点「读完了」，程序读出 cookie 并合并，最后自动还原策略。\n"
-            "该功能可能不稳定，如遇浏览器插件异常请停用。",
-            "small",
-        )
-        tip.setWordWrap(True)
-        l.addWidget(tip)
-        l.addSpacing(10)
-        self.btn_sync = button("从 Edge 同步登录", self._sync_from_edge, "globe")
-        l.addLayout(row(self.btn_sync, None))
         l.addSpacing(18)
         l.addWidget(rule())
         l.addSpacing(16)
@@ -1182,6 +1168,8 @@ class MainWindow(QMainWindow):
             step_delay_ms=self.spin_delay.value(),
             thinking=self.combo_think.currentData(),
             replay_images=self.spin_replay.value(),
+            max_requests=self.spin_requests.value(),
+            token_budget=self.spin_tokens.value(),
             confirm_each=self.chk_confirm.isChecked(),
             keep_controls=self.chk_keep_controls.isChecked(),
         )
@@ -1190,11 +1178,14 @@ class MainWindow(QMainWindow):
         self.task_edit.setPlainText(data.get("task", ""))
         self.task_edit.fit()
         self.combo_mode.setCurrentIndex(
-            max(0, self.combo_mode.findData(data.get("vision_mode_v2", "hybrid")))
+            max(0, self.combo_mode.findData(data.get("vision_mode_v2", data.get("vision_mode", "annotated"))))
         )
         self.combo_think.setCurrentIndex(max(0, self.combo_think.findData(data.get("thinking", "auto"))))
         self.spin_steps.setValue(int(data.get("max_steps", 20)))
-        self.spin_replay.setValue(int(data.get("replay_images", 2)))
+        self.spin_replay.setValue(int(data.get("replay_images", 0)))
+        self.spin_requests.setValue(int(data.get("max_requests", 0) or 0))
+        self.spin_tokens.setValue(int(data.get("token_budget", 0) or 0))
+        self._mode_changed()
         self.spin_delay.setValue(int(data.get("step_delay_ms", 900)))
         self.chk_auto_wait.setChecked(bool(data.get("auto_wait", True)))
         self.chk_confirm.setChecked(bool(data.get("confirm_each", False)))
@@ -1289,9 +1280,27 @@ class MainWindow(QMainWindow):
         finally:
             self._prof_busy = False
 
+    def _mode_changed(self, *_):
+        mode = self.combo_mode.currentData()
+        self.combo_mode.setToolTip(MODE_TIPS.get(mode, ""))
+        if hasattr(self, "spin_replay"):
+            self.spin_replay.setEnabled(mode not in {"dom_only", "adaptive"})
+
+    def show_usage(self, requests, images, tokens, unknown):
+        cap = self.spin_requests.value() or self.spin_steps.value()
+        marker = "+" if unknown else ""
+        self.usage_label.setText(f"请求 {requests}/{cap}  ·  图 {images}  ·  {tokens:,}{marker} Token")
+        threshold = self.spin_tokens.value()
+        tip = f"已知总计 {tokens:,} Token；{unknown} 次用量未知。"
+        if threshold:
+            tip += f"响应后检查上限：{threshold:,}。"
+        self.usage_label.setToolTip(tip)
+        self.usage_label.show()
+
     def update_budget(self, *_):
         if not hasattr(self, "step_label") or self.busy():
             return
+        self.usage_label.hide()
         self.step_label.setText("00 / %02d" % self.spin_steps.value())
         self.step_bar.setValue(0)
 
@@ -1403,15 +1412,15 @@ class MainWindow(QMainWindow):
 
     def show_guide(self):
         guide = QDialog(self)
-        guide.setWindowTitle("WebPilot · 使用说明")
+        guide.setWindowTitle("webassistant · 使用说明")
         guide.resize(528, 454)
         v = col(guide, (22, 20, 22, 20), 16)
         v.addWidget(label("快速上手", "heading"))
         desc = QTextBrowser()
         desc.setHtml(
             "<h3>01　打开网页</h3><p>在左侧输入网址或搜索内容。需要登录时，请直接在网页上登录。按 Ctrl + L 可选中地址栏。</p>"
-            "<h3>02　配置模型</h3><p>点齿轮选择服务商、模型，按需填写 API Key。密钥只在本次启动期间使用，不写入方案。运行时会将当前页面的截图、文字和任务指令交给所选模型，请勿在敏感页面执行。</p>"
-            "<h3>03　执行任务</h3><p>在任务面板描述目标。按 Ctrl + Enter 开始，点停止执行可中止。重要操作建议勾选确认。日志和步骤截图保存在运行目录。</p>"
+            "<h3>02　配置模型</h3><p>点齿轮选择服务商、模型，按需填写 API Key。密钥只在本次启动期间使用，不写入方案。运行时向所选模型发送页面文字、任务指令及识别所需的截图。纯 DOM 不截图，按需视觉可能补图。请勿在敏感页面执行。</p>"
+            "<h3>03　执行任务</h3><p>在任务面板描述目标。按 Ctrl + Enter 开始，点停止执行可中止。重要操作建议勾选确认。运行目录包含日志和用量明细。回放设为 0 时不发历史图片。</p>"
             "<p>Ctrl + B 可收起或展开面板。切换配置方案可保留多组任务和执行设置。</p>"
         )
         v.addWidget(desc, 1)
@@ -1430,28 +1439,6 @@ class MainWindow(QMainWindow):
                 self.open_folder(path)
                 return
         QMessageBox.information(self, "使用说明", "说明文件不在程序目录中。")
-
-    # ---------------- 启动弹窗 / 更新公告 / 自动更新 / Edge 同步 ----------------
-
-    def _startup_dialogs(self):
-        self.maybe_show_whats_new()
-        self._report_local_sync()
-
-    def _report_local_sync(self):
-        try:
-            cs = self._cookie_sync or {}
-            if cs.get("error"):
-                self.append_log("同步本机 cookie 失败：%s" % cs["error"], "dim")
-            elif cs.get("locked"):
-                self.append_log("本机浏览器（Edge/Chrome）正在运行，cookie 库被锁；关掉再开可自动同步", "warn")
-            elif cs.get("added"):
-                self.append_log("已从本机浏览器同步 %d 条 cookie（只补缺，不覆盖已有）" % cs["added"], "ok")
-            hs = self._history_sync or {}
-            if hs.get("added_urls"):
-                self.append_log("已同步浏览历史 %d 条 URL / %d 次访问" % (
-                    hs["added_urls"], hs.get("added_visits") or 0), "ok")
-        except Exception:
-            pass
 
     def maybe_show_whats_new(self):
         if self._selftest:
@@ -1609,119 +1596,6 @@ class MainWindow(QMainWindow):
 
         threading.Thread(target=job, daemon=True).start()
 
-    def _sync_from_edge(self):
-        """一键：临时关 App-Bound → 打开 Edge 让你登录 → 读 v10 cookie → 合并 → 恢复策略。"""
-        if self._edge_sync_running:
-            return
-        text = (
-            "从 Edge 同步登录（一键）\n\n"
-            "流程：\n"
-            "1) 关闭 Edge（先温柔关窗，再清后台进程）；\n"
-            "2) 临时关闭 Edge 的 App-Bound 加密（会弹一次 UAC，写 HKCU 策略）；\n"
-            "3) 自动打开 Edge，你在里面登录/刷新要同步的站点；\n"
-            "4) 点「读完了」，程序关掉 Edge、读出变成 v10 的 cookie 并合并进来；\n"
-            "5) 自动删掉那条策略（再弹一次 UAC），恢复原样。\n\n"
-            "注意：已经存在的 v20 cookie 不会自动变；只有这次会话里站点重新下发\n"
-            "（通常是重新登录）的 cookie 才会变成可解的 v10。\n\n"
-            "现在开始吗？"
-        )
-        if QMessageBox.question(self, "从 Edge 同步登录", text, QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
-            return
-        self._edge_sync_running = True
-        self._edge_state = {"stage": "start", "msg": "", "err": ""}
-        self._edge_ack = threading.Event()
-        self.btn_sync.setEnabled(False)
-        threading.Thread(target=self._edge_worker, daemon=True).start()
-        self._edge_sync_timer.start()
-
-    def _edge_worker(self):
-        st = self._edge_state
-        import localcookies as lc
-        try:
-            import edgecookies as ec
-        except Exception as exc:
-            st.update(stage="done", err="导入 edgecookies 失败：%s" % exc)
-            return
-        try:
-            st["msg"] = "关闭 Edge…"
-            ec.close_edge_graceful()
-            st["msg"] = "关闭 App-Bound 加密（等 UAC 确认）…"
-            if not ec.set_abe_policy(0):
-                st.update(stage="done", err="写入策略失败（UAC 被取消？）")
-                return
-            st["msg"] = "启动 Edge…"
-            url = self.browser.current_url()
-            if not url or url.startswith("file:") or is_start(url):
-                url = "about:blank"
-            ec.launch_edge(url)
-            st.update(stage="wait_user", msg="")
-            self._edge_ack.wait(timeout=1200)
-            st["msg"] = "关闭 Edge 并读取 cookie…"
-            ec.close_edge_graceful()
-            cookies, stats = lc.collect()
-            if not cookies:
-                st.update(stage="done", err="没读到可解的 cookie（%s）" % (stats,))
-                return
-            allowed = ("name", "value", "domain", "path", "secure", "httpOnly", "sameSite", "expires", "priority")
-            clean = [{k: c[k] for k in allowed if k in c} for c in cookies if c.get("name")]
-            added = lc.merge_into(COOKIES, clean)
-            try:
-                self.browser._run(lambda: self.browser._thread.cdp("Network.setCookies", {"cookies": clean}))
-            except Exception:
-                pass
-            st.update(stage="done", ok=True, count=len(clean), added=added)
-        except Exception as exc:
-            st.update(stage="done", err="%s: %s" % (type(exc).__name__, str(exc)[:100]))
-        finally:
-            try:
-                ec.close_edge_graceful()
-            except Exception:
-                pass
-            try:
-                ec.set_abe_policy(None)
-            except Exception:
-                pass
-            st["policy_restored"] = (ec.get_abe_policy() is None)
-            if st.get("stage") != "done":
-                st["stage"] = "done"
-
-    def _poll_edge_sync(self):
-        st = getattr(self, "_edge_state", None)
-        if not st:
-            return
-        if st.get("stage") == "wait_user" and not st.get("asked"):
-            st["asked"] = True
-            box = QMessageBox(self)
-            box.setWindowTitle("从 Edge 同步登录")
-            box.setText(
-                "Edge 已经打开，并且已临时关闭 App-Bound 加密。\n\n"
-                "请在 Edge 里打开你要同步的站点（已自动打开当前网址），\n"
-                "重新登录/刷新让它重新下发 cookie，然后回到这里点「读完了」。"
-            )
-            box.setStandardButtons(QMessageBox.Ok)
-            box.button(QMessageBox.Ok).setText("读完了")
-            box.exec()
-            self._edge_ack.set()
-            return
-        if st.get("stage") != "done":
-            if st.get("msg"):
-                self.append_log("  · " + st["msg"], "dim")
-                st["msg"] = ""
-            return
-        self._edge_sync_timer.stop()
-        self._edge_sync_running = False
-        self.btn_sync.setEnabled(True)
-        err = st.get("err")
-        if err:
-            self.append_log("从 Edge 同步失败：%s" % err, "warn")
-            QMessageBox.information(self, "从 Edge 同步登录", "没同步到：%s" % err)
-        else:
-            self.append_log("从 Edge 同步到 %d 条 cookie（新增 %d 条，已应用）" % (
-                st.get("count", 0), st.get("added", 0)), "ok")
-        if not st.get("policy_restored", True):
-            self.append_log("注意：策略值可能没删干净，请检查 HKCU\\Software\\Policies\\Microsoft\\Edge", "warn")
-        self._edge_state = None
-
     def start_run(self):
         if self.busy() or self.pages.currentIndex() != 0:
             return
@@ -1778,12 +1652,19 @@ class MainWindow(QMainWindow):
             step_delay_ms=opt["step_delay_ms"],
             auto_wait=opt["auto_wait"],
             thinking={"on": True, "off": False}.get(opt["thinking"]),
-            replay_images=opt["replay_images"],
+            replay_images=opt["replay_images"] if self.spin_replay.isEnabled() else 0,
+            max_requests=opt["max_requests"],
+            token_budget=opt["token_budget"],
             vision_mode=opt["vision_mode_v2"],
             confirm_each=opt["confirm_each"],
             run_dir=self.last_run_dir,
         )
         self.thumb.reset()
+        if cfg.vision_mode == "dom_only":
+            self.thumb.setText("纯 DOM 模式不截图")
+        elif cfg.vision_mode == "adaptive":
+            self.thumb.setText("本任务尚未使用视觉识别")
+        self.show_usage(0, 0, 0, 0)
         self.tab_log.click()
         self._on_wait_end()
         self.last_ok = None
@@ -1793,6 +1674,7 @@ class MainWindow(QMainWindow):
         self.agent.log.connect(self.append_log)
         self.agent.status.connect(self.update_status)
         self.agent.step_changed.connect(self.show_step)
+        self.agent.usage_changed.connect(self.show_usage)
         self.agent.preview.connect(self.thumb.set_image)
         self.agent.wait_started.connect(self._on_wait_started)
         self.agent.wait_tick.connect(self._on_wait_tick)
@@ -1849,7 +1731,8 @@ class MainWindow(QMainWindow):
         self.last_ok = bool(ok)
         self._on_wait_end()
         self.set_running(False)
-        self.hint("已完成" if ok else ("已停止" if msg == "用户停止" else "执行失败"))
+        stopped = "达到上限" if "上限" in msg or "最大步数" in msg else "执行失败"
+        self.hint("已完成" if ok else ("已停止" if msg == "用户停止" else stopped))
         self.tab_log.click()
         self.status_label.setToolTip(msg)
 

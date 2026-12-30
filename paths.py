@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""数据目录解析：设置 / cookie / 运行记录 / 浏览器 profile 都放这儿。
+"""数据目录解析：设置 / 运行记录 / 浏览器 profile 都放这儿。
 
 默认在 %LOCALAPPDATA%\\WebAssistant；想换地方按下面优先级来：
 
@@ -8,12 +8,10 @@
     3. %LOCALAPPDATA%\\WebAssistant（默认）
 
 数据目录里的内容：
-    settings.json     界面设置、API Key
-    data/cookies.json 登录态（cookie）
+    settings.json     应用设置和任务方案
     data/wv2/         WebView2 的浏览器 profile（缓存、存储；可重建）
     runs/             每次运行的截图 / 提示词 / 日志
     update/           自动更新下载的包
-    backup/           Edge 同步时的备份
 """
 from __future__ import annotations
 
@@ -101,4 +99,3 @@ RUNS = HOME / "runs"
 PROFILE = DATA_DIR / "wv2"
 CONFIG_FILE = config_file()
 APP_DIR = app_dir()
-COOKIES = DATA_DIR / "cookies.json"

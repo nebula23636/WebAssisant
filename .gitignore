@@ -21,3 +21,12 @@ tools/*.db
 docs/
 tools/
 preview_*.png
+t_*.png
+localcookies.py
+edgecookies.py
+.env
+.env.*
+data_dir.txt
+settings.json
+cookies.json
+runs/
