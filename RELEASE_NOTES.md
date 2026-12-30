@@ -1,3 +1,11 @@
+### 反检测回归与拟人操作
+
+- 恢复 1.3.x 被移除的反检测：隐藏 `window.chrome.webview`、`navigator.userAgentData` 剔除 WebView2 品牌、`outerWidth/outerHeight` 补浏览器边框、CDP 覆盖 `Sec-CH-UA` 为普通 Edge 品牌表、`Emulation.setFocusEmulationEnabled` + `Page.setWebLifecycleState("active")`。
+- 虚拟鼠标重做：二次贝塞尔轨迹（随机弧度 + smoothstep + 微抖动 + 偶发过冲回弹 + 随机停顿）、到位后悬停 60~220ms 再按下、按压时长 60~130ms 且按中带 1~2px 轻移、滚轮先移动再分段滚动。
+- 空闲微动不再固定 2.5~6.5 秒抖一次：改为 9~26 秒的稀疏触发，且约一半时机不动。
+- 注入页面的全局名（监视器/点击探针/保持控制条的 interval 与 style id）改为每次启动随机后缀并设为不可枚举，去掉固定的 `__wpWatch` / `__wpProbe` 命名。
+- 保留 1.4.0 的按需视觉、纯 DOM、用量控制、独立 WebView2 数据目录等全部改动。
+
 ### 降低模型输入开销
 
 - 新增 **纯 DOM · 无图** 与 **按需视觉**。前者不截图；后者通常先读取文字，必要时才补一张标注图。

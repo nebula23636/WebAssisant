@@ -10,11 +10,17 @@ from __future__ import annotations
 import base64
 import ctypes
 import json
+import math
 import os
+import random
+import re
 import sys
 import threading
+import time
 from ctypes import wintypes
 from pathlib import Path
+
+import stealth
 
 sys.coinit_flags = 0  # WebView2 要求 STA
 
@@ -64,10 +70,11 @@ def _load_dotnet():
     _clr_ready = True
 
 
-KEEP_CSS_JS = r"""
+_KEEP_CSS_TMPL = r"""
 (() => {
-  if (!window.__wpKeepCtl) {
-    window.__wpKeepCtl = setInterval(() => {
+  const KCTL = '__KEEPCTL__', KCSS = '__KEEPCSS__';
+  if (!window[KCTL]) {
+    window[KCTL] = setInterval(() => {
       const sels = ['.xgplayer-controls', '.vjs-control-bar', '.dplayer-bar', '.prism-controlbar',
                     '.control-bar', '.controls', '.progress-bar', '.player-controls'];
       for (const s of sels) {
@@ -81,9 +88,9 @@ KEEP_CSS_JS = r"""
       }
     }, 700);
   }
-  if (!document.getElementById('__wp_keep_css')) {
+  if (!document.getElementById(KCSS)) {
     const st = document.createElement('style');
-    st.id = '__wp_keep_css';
+    st.id = KCSS;
     st.textContent = `
       video::-webkit-media-controls-panel { opacity: 1 !important; visibility: visible !important; }
       video::-webkit-media-controls { opacity: 1 !important; }`;
@@ -92,17 +99,56 @@ KEEP_CSS_JS = r"""
   return {ok: true, videos: document.querySelectorAll('video').length};
 })()
 """
+KEEP_CSS_JS = _KEEP_CSS_TMPL.replace("__KEEPCTL__", stealth.KEEP_CTL).replace("__KEEPCSS__", stealth.KEEP_CSS)
 
-WATCH_JS = r"""
+# 反检测指纹补丁（文档创建时注入）：
+#  1) 抹掉 WebView2 特有对象 window.chrome.webview（普通 Edge 页面没有）
+#  2) userAgentData.brands / 高熵 Client Hints 里剔掉 "Microsoft Edge WebView2" 品牌
+#  3) outerWidth / outerHeight 补出浏览器边框（WebView2 里 outer==inner 很扎眼）
+HIDE_FP_JS = r"""
 (() => {
-  if (window.__wpWatch) return;
-  window.__wpWatch = {n: 0, kind: '', url: location.href, ts: Date.now()};
+  try {
+    const c = window.chrome;
+    if (c && 'webview' in c) { try { delete c.webview; } catch (e) {} }
+    if (c && 'webview' in c) {
+      try { Object.defineProperty(c, 'webview', {get: () => undefined, configurable: true, enumerable: false}); } catch (e) {}
+    }
+  } catch (e) {}
+  try {
+    const uad = navigator.userAgentData;
+    if (uad && Array.isArray(uad.brands)) {
+      const brands = uad.brands
+        .filter(b => !/webview/i.test(b.brand || ''))
+        .map(b => ({brand: b.brand, version: b.version}));
+      const fake = {
+        brands: brands, mobile: uad.mobile, platform: uad.platform,
+        getHighEntropyValues: (hints) => uad.getHighEntropyValues(hints).then(v => { v.brands = brands; return v; }),
+        toJSON() { return {brands: brands, mobile: uad.mobile, platform: uad.platform}; }
+      };
+      Object.defineProperty(Navigator.prototype, 'userAgentData', {get: () => fake, configurable: true});
+    }
+  } catch (e) {}
+  try {
+    Object.defineProperty(window, 'outerWidth', {get() { return window.innerWidth + 16; }, configurable: true});
+    Object.defineProperty(window, 'outerHeight', {get() { return window.innerHeight + 88; }, configurable: true});
+  } catch (e) {}
+})();
+"""
+
+_WATCH_TMPL = r"""
+(() => {
+  if (window.__WATCH__) return;
+  const init = {n: 0, kind: '', url: location.href, ts: Date.now()};
+  try {
+    Object.defineProperty(window, '__WATCH__',
+      {value: init, writable: true, configurable: true, enumerable: false});
+  } catch (e) { window.__WATCH__ = init; }
   let last = 0;
   const bump = (kind) => {
     const now = Date.now();
     if (now - last < 700) return;          // 限流，别刷屏
     last = now;
-    window.__wpWatch = {n: window.__wpWatch.n + 1, kind: kind, url: location.href, ts: now};
+    window.__WATCH__ = {n: window.__WATCH__.n + 1, kind: kind, url: location.href, ts: now};
   };
   const overlay = (el) => {
     try {
@@ -152,6 +198,7 @@ WATCH_JS = r"""
   setInterval(() => { if (location.href !== u) { u = location.href; bump('nav'); } }, 700);
 })();
 """
+WATCH_JS = _WATCH_TMPL.replace("__WATCH__", stealth.WATCH)
 
 KEYCODES = {
     "Enter": 13, "Tab": 9, "Escape": 27, "Space": 32,
@@ -178,6 +225,15 @@ class _DotNetThread(threading.Thread):
         self.title = ""
         self.loading = False
         self._closing = False
+        # ---- 反检测 / 虚拟鼠标状态 ----
+        self.hide_fp = True
+        self.mouse = None
+        self.home = None
+        self.vw, self.vh = 1200.0, 800.0
+        self.dvx = 0.0
+        self.dvy = 0.0
+        self.hold_mouse = False
+        self.mouse_lock = threading.RLock()
 
     # ---------- 线程主体
 
@@ -247,19 +303,63 @@ class _DotNetThread(threading.Thread):
         core.DocumentTitleChanged += self._on_title
         core.NewWindowRequested += self._on_new_window
         core.ProcessFailed += self._on_process_failed
+        self._apply_stealth()
         self._apply_watch()
+        self._apply_emulation()
         self.ready.set()
         self.on_event("ready", None)
 
+    def _apply_stealth(self):
+        """反检测：抹掉 WebView2 指纹（window.chrome.webview / 品牌 / outer 尺寸）。"""
+        if not self.hide_fp:
+            return
+        try:
+            self.core.AddScriptToExecuteOnDocumentCreatedAsync(HIDE_FP_JS)
+        except Exception:
+            pass
+
     def _apply_watch(self):
-        """装页面变化监视器：弹窗/遮罩/视频结束/换页 都记到 window.__wpWatch。"""
+        """装页面变化监视器：弹窗/遮罩/视频结束/换页 都记到 window.<随机名>。"""
         try:
             self.core.AddScriptToExecuteOnDocumentCreatedAsync(WATCH_JS)
         except Exception:
             pass
 
+    def _apply_emulation(self):
+        """反检测：Client Hints(Sec-CH-UA) 换成普通 Edge 品牌表 + 让页面以为前台活跃。"""
+        if self.hide_fp:
+            try:
+                ua = str(self.core.Settings.UserAgent or "")
+                m = re.search(r"Chrome/(\d+)", ua)
+                major = int(m.group(1)) if m else 159
+                ver = "%d.0.0.0" % major
+                meta = {
+                    "brands": [{"brand": "Chromium", "version": str(major)},
+                               {"brand": "Not/A)Brand", "version": "8"},
+                               {"brand": "Microsoft Edge", "version": str(major)}],
+                    "fullVersionList": [{"brand": "Chromium", "version": ver},
+                                        {"brand": "Not/A)Brand", "version": "8.0.0.0"},
+                                        {"brand": "Microsoft Edge", "version": ver}],
+                    "platform": "Windows", "platformVersion": "19.0.0", "architecture": "x86",
+                    "model": "", "mobile": False, "bitness": "64", "wow64": False,
+                }
+                self.core.CallDevToolsProtocolMethodAsync(
+                    "Emulation.setUserAgentOverride",
+                    json.dumps({"userAgent": ua, "userAgentMetadata": meta}))
+            except Exception:
+                pass
+        try:
+            self.core.CallDevToolsProtocolMethodAsync("Emulation.setFocusEmulationEnabled", '{"enabled": true}')
+        except Exception:
+            pass
+        try:
+            self.core.CallDevToolsProtocolMethodAsync("Page.setWebLifecycleState", '{"state": "active"}')
+        except Exception:
+            pass
+
     def _on_nav_start(self, sender, args):
         self.loading = True
+        self._apply_emulation()          # 导航后重新铺一遍（新文档 / 新渲染进程）
         self.on_event("started", args.Uri)
 
     def _on_nav_done(self, sender, args):
@@ -393,13 +493,112 @@ class _DotNetThread(threading.Thread):
             raise RuntimeError("截图解码失败")
         return img
 
+    # ---------- 虚拟鼠标（CDP Input 合成；拟人轨迹 / 按压时长 / 悬停） ----------
+
+    def _init_mouse(self):
+        if self.mouse is not None:
+            return
+        vp = None
+        try:
+            vp = self.js("({w: innerWidth, h: innerHeight})")
+        except Exception:
+            vp = None
+        w = float((vp or {}).get("w") or 1200)
+        h = float((vp or {}).get("h") or 800)
+        if w < 10 or h < 10:
+            w, h = 1200.0, 800.0
+        self.vw, self.vh = w, h
+        self.mouse = (random.uniform(w * 0.3, w * 0.7), random.uniform(h * 0.3, h * 0.7))
+        self.home = self.mouse
+
+    def _move_path(self, tx: float, ty: float):
+        """二次贝塞尔 + smoothstep + 轻微抖动；偶发过冲回弹。"""
+        x0, y0 = self.mouse
+        dx, dy = tx - x0, ty - y0
+        dist = math.hypot(dx, dy)
+        if dist < 2:
+            return [(float(tx), float(ty))]
+        steps = max(6, min(28, int(dist / 26) + random.randint(4, 9)))
+        off = random.uniform(-0.24, 0.24) * dist
+        if dist > 120 and random.random() < 0.35:            # 大跨度偶尔绕大弧
+            off += (1 if random.random() < 0.5 else -1) * random.uniform(0.10, 0.22) * dist
+        cx = (x0 + tx) / 2 - (dy / dist) * off
+        cy = (y0 + ty) / 2 + (dx / dist) * off
+        pts = []
+        for i in range(1, steps + 1):
+            t = i / steps
+            e = t * t * (3.0 - 2.0 * t)                      # 缓入缓出
+            px = (1 - e) ** 2 * x0 + 2 * (1 - e) * e * cx + e * e * tx
+            py = (1 - e) ** 2 * y0 + 2 * (1 - e) * e * cy + e * e * ty
+            pts.append((px + random.uniform(-0.8, 0.8), py + random.uniform(-0.8, 0.8)))
+        if dist > 60 and random.random() < 0.5:              # 末尾过冲一下再回正
+            k = random.uniform(0.04, 0.09)
+            pts.insert(-1, (tx + (tx - cx) * k, ty + (ty - cy) * k))
+        return pts
+
+    def _move_pt(self, tx: float, ty: float):
+        self._init_mouse()
+        for px, py in self._move_path(float(tx), float(ty)):
+            self.cdp("Input.dispatchMouseEvent",
+                     {"type": "mouseMoved", "x": px, "y": py, "button": "none", "buttons": 0})
+            time.sleep(random.uniform(0.006, 0.028))
+            if random.random() < 0.06:                       # 偶发一顿（人手停顿）
+                time.sleep(random.uniform(0.03, 0.12))
+            self.mouse = (float(px), float(py))
+        self.home = (float(tx), float(ty))
+
+    def move_to(self, tx: float, ty: float):
+        with self.mouse_lock:
+            self._move_pt(tx, ty)
+
+    def idle_move(self):
+        """空闲时偶发小幅挪动（不再固定节奏抖）。"""
+        with self.mouse_lock:
+            if self.hold_mouse or self.mouse is None:
+                return
+            x, y = self.mouse
+            x = min(max(x + random.uniform(-6, 6), 2.0), self.vw - 2.0)
+            y = min(max(y + random.uniform(-4, 4), 2.0), self.vh - 2.0)
+            self.cdp("Input.dispatchMouseEvent",
+                     {"type": "mouseMoved", "x": x, "y": y, "button": "none", "buttons": 0})
+            self.mouse = (x, y)
+
     def wheel(self, x: float, y: float, dy: float):
-        self.cdp('Input.dispatchMouseEvent', dict(type='mouseWheel', x=x, y=y, deltaX=0, deltaY=dy))
+        with self.mouse_lock:
+            self._move_pt(float(x), float(y))
+            time.sleep(random.uniform(0.05, 0.16))
+            dy = float(dy)
+            parts = 1
+            if abs(dy) > 600:
+                parts = max(2, min(4, int(abs(dy) // 500)))
+            for i in range(parts):
+                self.cdp('Input.dispatchMouseEvent', dict(
+                    type='mouseWheel', x=float(x), y=float(y),
+                    deltaX=0, deltaY=dy / parts, button='none', buttons=0))
+                if i < parts - 1:
+                    time.sleep(random.uniform(0.03, 0.09))
 
     def click(self, x: float, y: float):
-        base = dict(x=float(x), y=float(y), button='left', clickCount=1)
-        self.cdp('Input.dispatchMouseEvent', dict(base, type='mousePressed', buttons=1))
-        self.cdp('Input.dispatchMouseEvent', dict(base, type='mouseReleased', buttons=0))
+        with self.mouse_lock:
+            tx, ty = float(x), float(y)
+            self._move_pt(tx, ty)
+            time.sleep(random.uniform(0.06, 0.22))           # 到位后悬停一下再点
+            base = dict(x=tx, y=ty, button='left', clickCount=1)
+            self.cdp('Input.dispatchMouseEvent', dict(base, type='mouseMoved', button='none', buttons=0))
+            time.sleep(random.uniform(0.03, 0.10))
+            t0 = time.perf_counter()
+            hold = random.uniform(0.06, 0.13)                # 按压时长 60~130ms
+            self.cdp('Input.dispatchMouseEvent', dict(base, type='mousePressed', buttons=1))
+            if random.random() < 0.5:                        # 按住期间 1~2px 轻移（人手很少绝对静止）
+                self.cdp('Input.dispatchMouseEvent', dict(
+                    base, type='mouseMoved', buttons=1,
+                    x=tx + random.uniform(-1.5, 1.5), y=ty + random.uniform(-1.5, 1.5)))
+            rest = hold - (time.perf_counter() - t0)
+            if rest > 0:
+                time.sleep(rest)
+            self.cdp('Input.dispatchMouseEvent', dict(base, type='mouseReleased', buttons=0))
+            self.mouse = (tx, ty)
+            self.home = (tx, ty)
 
     def type_text(self, text: str, enter: bool = False):
         self.cdp("Input.insertText", {"text": text})
@@ -487,7 +686,12 @@ class Browser(QObject):
         self._ready = False
         self._pending_url = None
         self._keep_controls = False
+        self._idle_on = True
+        self._idle_timer = QTimer(self)
+        self._idle_timer.setSingleShot(True)
+        self._idle_timer.timeout.connect(self._idle_tick)
         self.ready.connect(self._flush_navigation)
+        self.ready.connect(self._start_idle)
         self.load_finished.connect(self._update_controls)
 
     def _flush_navigation(self):
@@ -502,6 +706,29 @@ class Browser(QObject):
     def set_keep_controls(self, on):
         self._keep_controls = bool(on)
         self._update_controls()
+
+    def _start_idle(self):
+        if self._idle_on:
+            self._idle_timer.start(random.randint(6000, 15000))
+
+    def _idle_tick(self):
+        if not self._idle_on or not self._ready:
+            return
+        try:
+            # 真人发呆大多不动：只有约 45% 的时机挪一小下
+            if random.random() < 0.45 and not self._thread.mouse_lock.locked():
+                self._run(lambda: self._thread.idle_move())
+        except Exception:
+            pass
+        self._idle_timer.start(random.randint(9000, 26000))
+
+    def set_idle_mouse(self, on):
+        """空闲微动开关（默认开）。"""
+        self._idle_on = bool(on)
+        if self._idle_on and self._ready:
+            self._idle_timer.start(random.randint(6000, 15000))
+        else:
+            self._idle_timer.stop()
 
     def is_ready(self) -> bool:
         return self._ready

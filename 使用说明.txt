@@ -1,4 +1,4 @@
-webassistant 1.4.0  /  Windows
+webassistant 1.4.1  /  Windows
 
 双击本文件夹里的 WebAssistant.exe 启动。请保留旁边的 _internal 文件夹。
 

@@ -79,12 +79,12 @@ DEFAULT_BOOKMARKS = [
     {"name": "百度", "url": "https://www.baidu.com/"},
     {"name": "必应", "url": "https://cn.bing.com/"},
 ]
-WHATS_NEW_TEXT = """【v1.4.0 · 模型用量优化】
-新方案默认用视觉标注，关闭历史截图。旧方案保留原有选择。
-纯 DOM 只发文字；按需视觉在文字不足时补图，额外请求计入上限。
-执行设置可限制请求次数和累计 Token。每次响应后核算 Token，可能超过阈值。
-任务面板显示请求、图片和已知用量；运行目录有 usage.jsonl 明细。
-新版不导入外部浏览器的登录数据。需要登录时请在内置浏览器中操作。"""
+WHATS_NEW_TEXT = """【v1.4.1 · 反检测与拟人操作回归】
+恢复 WebView2 指纹隐藏：抹掉 window.chrome.webview、去掉 client hints 里的 WebView2 品牌、补 outer 尺寸，并让页面以为在前台。
+请求头 Sec-CH-UA 换成普通 Edge 品牌表。
+虚拟鼠标升级：贝塞尔弧线移动、偶发电弧与过冲回弹、到达后悬停再按、按压 60~130ms 带轻微位移、滚轮先移动再分段滚。
+空闲微动改为低概率稀疏触发，不再固定节奏抖动。
+页面注入的探针/监视器全局名每次启动随机化并设为不可枚举，不再留下固定的 __wp 名字。"""
 
 
 def load_dotenv_key(var: str) -> str:
