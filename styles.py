@@ -18,20 +18,10 @@ from PySide6.QtWidgets import (
 )
 
 ASSETS = Path(__file__).resolve().parent / "assets"
-ACCENT = "#ffda42"
-INK = "#181b1e"
-LIGHT = "#e7eaec"
-MUTED = "#abb2b6"
-LOG_COLORS = {
-    "info": "#d3d8db",
-    "ok": "#e8edf0",
-    "dim": "#a1a9ad",
-    "model": "#ccdfe9",
-    "warn": "#ffda55",
-    "err": "#ff937c",
-}
-
-QSS = """
+# ---------------- 两套配色 ----------------
+# dark  = 黑底 + 工业黄（方舟风，默认）
+# light = 纸白底 + 深字（明亮主题）
+_DARK_QSS = """
 QWidget { color:#e6eaeb; font:14px 'Microsoft YaHei UI'; selection-color:#13171a; selection-background-color:#ffdf60; }
 QMainWindow,QDialog,QMessageBox,QWidget#panel,QScrollArea,QWidget#surface {background:#1b1e21; border:0;}
 QLabel, QCheckBox, QStackedWidget {background:transparent; border:0;}
@@ -112,6 +102,125 @@ QToolTip {font:13px 'Microsoft YaHei UI';background:#30353a;border:1px solid #60
 QStatusBar {background:#171a1d;border-top:1px solid #3b4044;color:#c3c9ce;font-size:12px;}
 QStatusBar::item {border:0;}
 """
+_LIGHT_QSS = """
+QWidget { color:#20282c; font:14px 'Microsoft YaHei UI'; selection-color:#161c21; selection-background-color:#ffe47e; }
+QMainWindow, QDialog, QMessageBox, QWidget#panel, QScrollArea, QWidget#surface { background:#fafbfb; border:0; }
+QLabel, QCheckBox, QStackedWidget {background:transparent; border:0;}
+QLabel#brand {font:700 20px 'Bahnschrift';color:#141b20;}
+QLabel#brand[compact="true"] {font-size:15px;}
+QLabel#heading {font:700 23px 'Microsoft YaHei UI';color:#151d21;}
+QLabel#micro {font:600 11px 'Bahnschrift';letter-spacing:1.6px;color:#56646c;}
+QLabel#section {font:600 15px 'Microsoft YaHei UI';color:#1a2328;}
+QLabel#label {font-size:13px;color:#3c484f;}
+QLabel#small, QLabel#counter {font-size:12px;color:#5a676e;}
+QLabel#counter[longText="true"] {color:#855000;}
+QLabel#status {color:#313d44;font:600 13px 'Microsoft YaHei UI';}
+QLabel#status[active="true"] {color:#785000;}
+QLabel#steps {font:600 16px 'Bahnschrift';color:#182125;}
+QLabel#wait {font:600 13px 'Microsoft YaHei UI';color:#714d00;}
+QFrame#led {background:#67777d;border:0;border-radius:3px;}
+QFrame#led[active="true"] {background:#efb400;}
+QFrame#rule {background:#d6dcdf;border:0;}
+QWidget#strip {background:#ffffff;border-bottom:1px solid #d8dee1;}
+QWidget#footer {background:#fff;border-top:1px solid #d7dcde;}
+QWidget#feed {background:#f1f4f5;}
+QWidget#taskPage, QWidget#configPage {background:#fafbfb;}
+QSplitter::handle:horizontal {background:#cdd4d7;width:1px;}
+QSplitter::handle:hover {background:#cd9900;}
+QLineEdit,QPlainTextEdit,QTextEdit,QComboBox,QSpinBox {background:white; border:1px solid #bfc9cd; border-radius:2px; color:#182126; padding:6px 10px;}
+QLineEdit,QComboBox,QSpinBox {min-height:20px;}
+QPlainTextEdit#taskEdit {font-size:15px; padding:8px 9px;background:white; border:1px solid #b9c4c9;}
+QLineEdit#url {font:14px 'Segoe UI','Microsoft YaHei UI';padding:5px 10px; background:#f0f3f4; border:1px solid #dae0e3;}
+QLineEdit:hover,QPlainTextEdit:hover,QComboBox:hover,QSpinBox:hover,QLineEdit#url:hover,QPlainTextEdit#taskEdit:hover {border-color:#829198;}
+QLineEdit:focus,QPlainTextEdit:focus,QComboBox:focus,QSpinBox:focus,QPlainTextEdit#taskEdit:focus,QLineEdit#url:focus {border:1px solid #444f55;background:#fff;}
+QComboBox::drop-down {width:26px;border:none;background:transparent;}
+QComboBox::down-arrow {image:none;width:0;height:0;}
+QComboBox QAbstractItemView, QMenu {background:#fff;color:#20272b;border:1px solid #c0c9cd;outline:0;selection-background-color:#ffeb97;selection-color:#161c21;}
+QComboBox QAbstractItemView::item, QMenu::item {min-height:28px;padding:3px 12px;}
+QMenu::item:selected {background:#ffeb97;color:#161c21;}
+QMenu::item:disabled {color:#828d92;}
+QSpinBox {padding:5px 0;}
+QSpinBox::up-button,QSpinBox::down-button {width:0px;height:0px;border:none;}
+QSpinBox::up-arrow,QSpinBox::down-arrow {image:none;}
+QSpinBox QLineEdit {padding:0;background:transparent;border:0;}
+QSpinBox:disabled, QLineEdit:disabled,QComboBox:disabled {background:#edf0f1;color:#63717a;border-color:#d6dde0;}
+QSpinBox QLineEdit:disabled {background:transparent;color:#65727a;border:0;}
+QCheckBox {color:#344047;spacing:9px;font-size:13px;}
+QCheckBox:hover,QCheckBox:focus {color:#11181b;}
+QCheckBox::indicator {width:15px;height:15px;background:white;border:1px solid #859198;border-radius:1px;}
+QCheckBox::indicator:hover,QCheckBox::indicator:focus {border-color:#252d33;}
+QCheckBox::indicator:checked {background:#ffda34;border-color:#caa324;}
+QPushButton, QToolButton {background:#fff; color:#273238; border:1px solid #c3cbd0; border-radius:2px; padding:6px 12px;}
+QPushButton:hover, QToolButton:hover {background:#e9edf0;color:#10171c;border-color:#8d9aa1;}
+QPushButton:focus, QToolButton:focus {border-color:#434e54;}
+QPushButton:pressed, QToolButton:pressed {background:#dbe2e6;}
+QPushButton:disabled, QToolButton:disabled,QPushButton#flat:disabled {color:#737f85;background:#edf1f2;border-color:#dae0e3;}
+QToolButton#bare,QPushButton#flat,QPushButton#bottomLink {background:transparent; border:1px solid transparent; color:#38444a;padding:2px 5px; font-size:13px;}
+QToolButton#bare {padding:0;}
+QToolButton#bare:hover,QPushButton#flat:hover,QPushButton#bottomLink:hover {background:#e4eaed;color:#171d20;}
+QToolButton#bare:focus,QPushButton#flat:focus,QPushButton#bottomLink:focus {border-color:#808e96;}
+QToolButton#bare:pressed,QPushButton#flat:pressed {background:#d5dde0;}
+QToolButton#bare:disabled {background:transparent;}
+QPushButton#bottomLink {padding:4px 6px;text-align:left;font-size:12px;color:#46545a;}
+QPushButton#tab {font:600 14px 'Microsoft YaHei UI'; padding:0px 1px; border:0; border-bottom:3px solid transparent;border-radius:0;background:transparent;color:#5e6a71;}
+QPushButton#tab:checked {color:#151c21; border-bottom:3px solid #eab800;}
+QPushButton#tab:hover,QPushButton#tab:focus {color:#795200;}
+QPushButton#apply {font-weight:700;background:#ffda34; border:0;color:#191f22;}
+QPushButton#apply:hover {background:#ffe570;}
+QPushButton#apply:pressed {background:#f0c121;}
+QPushButton#stop {background:#253037;color:#fff;border:1px solid #253037;font-size:15px;font-weight:600;}
+QPushButton#stop:hover {background:#8c3326;color:#fff;border-color:#8c3326;}
+QTextEdit#logView {font:13px 'Microsoft YaHei UI';background:transparent;border:none;padding:0;}
+QTextBrowser {font:14px 'Microsoft YaHei UI';background:white;border:1px solid #d0dadd;padding:12px;}
+QProgressBar {background:#dce2e4;border:none;}
+QProgressBar::chunk {background:#d6a500;}
+QScrollBar:vertical {background:transparent;width:7px;margin:0;}
+QScrollBar:horizontal {background:transparent;height:7px;margin:0;}
+QScrollBar::handle:vertical, QScrollBar::handle:horizontal {background:#b2bfc5;min-height:24px;min-width:24px;border-radius:2px;}
+QScrollBar::handle:hover {background:#819097;}
+QScrollBar::sub-line:vertical,QScrollBar::add-line:vertical {height:0;}
+QScrollBar::sub-line:horizontal,QScrollBar::add-line:horizontal {width:0;}
+QScrollBar::add-page,QScrollBar::sub-page {background:transparent;}
+QToolTip {font:13px 'Microsoft YaHei UI';background:white;border:1px solid #b7c1c7;padding:5px 7px;color:#20282c;}
+QStatusBar {background:#fff;border-top:1px solid #d8dee1;color:#435056;font-size:12px;}
+QStatusBar::item {border:0;}
+"""
+
+THEMES = {
+    "dark": {
+        "ACCENT": "#ffda42", "INK": "#181b1e", "TEXT": "#e7eaec", "MUTED": "#abb2b6",
+        "icon": "#d3d8db", "btn_icon": "#c5cdd1",
+        "launch_down": "#daba38", "launch_hover": "#ffe675", "launch_off": "#909595", "launch_text": "#524518",
+        "log": {"info": "#d3d8db", "ok": "#e8edf0", "dim": "#a1a9ad",
+                "model": "#ccdfe9", "warn": "#ffda55", "err": "#ff937c"},
+        "mark": '<path d="M1 2h4.6L9 14.3 12.2 6h4.4L10 22H6.6zM19.4 2H24l-7.6 20H12Z" fill="#ffda42" stroke="none"/>',
+        "qss": _DARK_QSS,
+    },
+    "light": {
+        "ACCENT": "#ffda34", "INK": "#171e22", "TEXT": "#20282c", "MUTED": "#52616a",
+        "icon": "#344148", "btn_icon": "#43525b",
+        "launch_down": "#eac02b", "launch_hover": "#ffe56b", "launch_off": "#d8dfe0", "launch_text": "#494019",
+        "log": {"info": "#27363e", "ok": "#1c3538", "dim": "#54616a",
+                "model": "#2c505e", "warn": "#795000", "err": "#a73220"},
+        "mark": '<path fill="#192226" stroke="none" d="M0 3h4.9l3.8 12 4.2-9h4.6l-7 15H6.2Z"/><path fill="#edb500" stroke="none" d="M19.6 3H24l-7.3 18h-4.4Z"/>',
+        "qss": _LIGHT_QSS,
+    },
+}
+CURRENT_THEME = "dark"
+ACCENT = THEMES["dark"]["ACCENT"]
+INK = THEMES["dark"]["INK"]
+TEXT = THEMES["dark"]["TEXT"]
+LIGHT = TEXT
+MUTED = THEMES["dark"]["MUTED"]
+ICON_TONE = THEMES["dark"]["icon"]
+BTN_TONE = THEMES["dark"]["btn_icon"]
+LAUNCH_DOWN = THEMES["dark"]["launch_down"]
+LAUNCH_HOVER = THEMES["dark"]["launch_hover"]
+LAUNCH_OFF = THEMES["dark"]["launch_off"]
+LAUNCH_TEXT = THEMES["dark"]["launch_text"]
+LOG_COLORS = dict(THEMES["dark"]["log"])
+QSS = _DARK_QSS
+
 
 GLYPHS = {
     "back": '<path d="M20 12H4m7-7-7 7 7 7"/>',
@@ -132,12 +241,16 @@ GLYPHS = {
     "check": '<path stroke-width="2.8" d="m4.2 12.6 5 5L20 6"/>',
     "chip": '<rect x="5" y="5" width="14" height="14" rx="1"/><path d="M9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3"/>',
     "book": '<path d="M5 4h14v16H5zm4 0v16m3-12h4"/>',
+    "sun": '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/>',
+    "moon": '<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5Z"/>',
     "mark": '<path d="M1 2h4.6L9 14.3 12.2 6h4.4L10 22H6.6zM19.4 2H24l-7.6 20H12Z" fill="#ffda42" stroke="none"/>',
 }
 
 
 @lru_cache(maxsize=96)
-def icon(name, color=MUTED):
+def icon(name, color=""):
+    if not color:
+        color = ICON_TONE
     body = GLYPHS[name]
     svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{body}</svg>'
     pix = QPixmap(96, 96)
@@ -160,7 +273,8 @@ def tool(glyph, title, slot=None, side=32, size=18):
     b.setObjectName("bare")
     b.setAccessibleName(title)
     b.setToolTip(title)
-    b.setIcon(icon(glyph, "#d3d8db"))
+    b.setProperty("glyph", glyph)
+    b.setIcon(icon(glyph, ICON_TONE))
     b.setIconSize(QSize(size, size))
     b.setFixedSize(side, side)
     b.setCursor(Qt.PointingHandCursor)
@@ -174,7 +288,8 @@ def button(text, slot=None, glyph="", name="flat", h=32):
     b.setObjectName(name)
     b.setCursor(Qt.PointingHandCursor)
     if glyph:
-        b.setIcon(icon(glyph, "#c5cdd1"))
+        b.setProperty("glyph", glyph)
+        b.setIcon(icon(glyph, BTN_TONE))
         b.setIconSize(QSize(17, 17))
     b.setFixedHeight(h)
     if slot:
@@ -211,7 +326,7 @@ class Combo(QComboBox):
     def paintEvent(self, event):
         super().paintEvent(event)
         p = QPainter(self)
-        icon("down", "#d3d8db").paint(p, self.width() - 25, (self.height() - 15) // 2, 15, 15)
+        icon("down", ICON_TONE).paint(p, self.width() - 25, (self.height() - 15) // 2, 15, 15)
         p.end()
 
     def wheelEvent(self, event):
@@ -307,9 +422,9 @@ class Launch(QPushButton):
         p.setRenderHint(QPainter.Antialiasing)
         w, h = self.width(), self.height()
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#daba38" if self.isDown() else "#ffe675" if self.underMouse() else ACCENT))
+        p.setBrush(QColor(LAUNCH_DOWN if self.isDown() else LAUNCH_HOVER if self.underMouse() else ACCENT))
         if not self.isEnabled():
-            p.setBrush(QColor("#909595"))
+            p.setBrush(QColor(LAUNCH_OFF))
         p.drawPolygon(
             QPolygonF([QPointF(0, 0), QPointF(w, 0), QPointF(w, h - 8), QPointF(w - 8, h), QPointF(0, h)])
         )
@@ -325,10 +440,30 @@ class Launch(QPushButton):
         f = QFont("Bahnschrift")
         f.setPixelSize(13)
         p.setFont(f)
-        p.setPen(QColor("#524518"))
+        p.setPen(QColor(LAUNCH_TEXT))
         p.drawText(QRectF(0, 0, w - 19, h), Qt.AlignRight | Qt.AlignVCenter, "Ctrl + Enter")
         if self.hasFocus() and self.focusPolicy() != Qt.NoFocus:
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(QColor(INK), 1, Qt.DotLine))
             p.drawRect(4, 4, w - 11, h - 10)
         p.end()
+
+
+def set_theme(theme: str = "dark") -> str:
+    """切换整套配色（QSS / 颜色常量 / 图标色 / 日志色 / logo），清描边图标缓存。返回生效名。"""
+    global CURRENT_THEME, ACCENT, INK, TEXT, LIGHT, MUTED, QSS
+    global ICON_TONE, BTN_TONE, LAUNCH_DOWN, LAUNCH_HOVER, LAUNCH_OFF, LAUNCH_TEXT
+    key = "light" if str(theme).lower() == "light" else "dark"
+    t = THEMES[key]
+    CURRENT_THEME = key
+    ACCENT, INK, TEXT, MUTED = t["ACCENT"], t["INK"], t["TEXT"], t["MUTED"]
+    LIGHT = TEXT
+    QSS = t["qss"]
+    ICON_TONE, BTN_TONE = t["icon"], t["btn_icon"]
+    LAUNCH_DOWN, LAUNCH_HOVER, LAUNCH_OFF, LAUNCH_TEXT = (
+        t["launch_down"], t["launch_hover"], t["launch_off"], t["launch_text"])
+    LOG_COLORS.clear()
+    LOG_COLORS.update(t["log"])
+    GLYPHS["mark"] = t["mark"]
+    icon.cache_clear()
+    return key

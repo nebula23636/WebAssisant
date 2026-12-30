@@ -24,6 +24,8 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QWidget,
     QLabel,
+    QPushButton,
+    QToolButton,
     QStackedWidget,
     QProgressBar,
     QSizePolicy,
@@ -42,8 +44,8 @@ from PySide6.QtWidgets import (
     QTextBrowser,
     QFileDialog,
 )
+import styles as _st
 from styles import (
-    QSS,
     ASSETS,
     ACCENT,
     LIGHT,
@@ -72,11 +74,9 @@ except Exception:  # pragma: no cover - updater.py 缺失时仍可启动
     APP_VERSION = "0.0.0"
 
 SEEN_VERSION_MARK = HOME / ".seen_version"
-WHATS_NEW_TEXT = """【本次更新 · v1.1.0】
-1. 全新界面：黑底 + 工业黄点缀的简洁风格，含起始页、设置页、步骤截图标签页和快捷键（Ctrl+L 地址栏 / Ctrl+Enter 执行 / Ctrl+B 收起面板 / Ctrl+, 设置 / F1 说明 / F5 刷新 / Alt+←→ 前进后退 / Alt+Home 起始页）。
-2. 软件正式改名为 WebAssistant。
-3. 保留并接入：自动更新（设置里可选 xget 加速或 GitHub 直连，启动时自动检查）、更新公告、从 Edge 同步登录（一键，临时改策略、结束自动还原）、Edge 历史与 cookie 自动拉取、本地数据目录可更改。
-4. 继续支持 DeepSeek / OpenCode Go / OpenCode Zen / 自定义接口，OpenCode 会带会话 ID 请求头。
+WHATS_NEW_TEXT = """【本次更新 · v1.1.1】
+1. 新增「明亮主题」：任务面板右上角 ☀ / ☾ 一键在 暗色（方舟风）/ 明亮 之间切换，自动记住选择；日志颜色、标题栏、图标、logo 都会跟着变。
+2. v1.1.0 内容：全新方舟风界面（起始页 / 设置页 / 步骤截图标签页 / 快捷键）、软件改名 WebAssistant、保留自动更新（设置 → 软件更新）、更新公告、从 Edge 同步登录、Edge 历史与 cookie 自动拉取、本地数据目录可改、OpenCode Go / Zen 支持。
 
 【更多说明】
 · 本软件用支持视觉的模型（如 DeepSeek）截图内置浏览器画面、标注按钮等元素，
@@ -210,24 +210,36 @@ def area(page):
     return scroll
 
 
-def apply_skin():
+def apply_skin(theme: str = "dark") -> str:
+    """应用主题（dark=方舟黑黄 / light=明亮纸白）：整套 QSS + 调色板。返回生效主题名。"""
+    key = _st.set_theme(theme)
     app = QApplication.instance()
     app.setStyle("Fusion")
-    pal = app.palette()
-    for role, color in (
-        (QPalette.Window, "#1b1e21"),
-        (QPalette.Base, "#292d31"),
-        (QPalette.Text, LIGHT),
-        (QPalette.Button, "#2e3438"),
-        (QPalette.ButtonText, LIGHT),
-        (QPalette.WindowText, LIGHT),
-        (QPalette.PlaceholderText, "#9ba4a9"),
-        (QPalette.Highlight, ACCENT),
-        (QPalette.HighlightedText, "#191b1e"),
-    ):
+    if key == "light":
+        pal = app.style().standardPalette()
+        rows = (
+            (QPalette.Window, "#fafbfb"), (QPalette.Base, "#ffffff"),
+            (QPalette.Text, _st.TEXT), (QPalette.AlternateBase, "#f1f4f5"),
+            (QPalette.ToolTipBase, "#ffffff"), (QPalette.ToolTipText, _st.TEXT),
+            (QPalette.Link, "#2e505e"), (QPalette.Button, "#f4f6f7"),
+            (QPalette.ButtonText, _st.TEXT), (QPalette.WindowText, _st.TEXT),
+            (QPalette.PlaceholderText, "#65737b"), (QPalette.Highlight, _st.ACCENT),
+            (QPalette.HighlightedText, "#191b1e"),
+        )
+    else:
+        pal = app.palette()
+        rows = (
+            (QPalette.Window, "#1b1e21"), (QPalette.Base, "#292d31"),
+            (QPalette.Text, _st.TEXT), (QPalette.Button, "#2e3438"),
+            (QPalette.ButtonText, _st.TEXT), (QPalette.WindowText, _st.TEXT),
+            (QPalette.PlaceholderText, "#9ba4a9"), (QPalette.Highlight, _st.ACCENT),
+            (QPalette.HighlightedText, "#191b1e"),
+        )
+    for role, color in rows:
         pal.setColor(role, QColor(color))
     app.setPalette(pal)
-    app.setStyleSheet(QSS)
+    app.setStyleSheet(_st.QSS)
+    return key
 
 
 class Thumb(QLabel):
@@ -271,7 +283,6 @@ class Thumb(QLabel):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        apply_skin()
         self._selftest = "--selftest" in sys.argv
         self.agent = None
         self.last_ok = None
@@ -288,6 +299,8 @@ class MainWindow(QMainWindow):
             self.settings = data if isinstance(data, dict) else {}
         except (OSError, ValueError):
             self.settings = {}
+        self._theme = apply_skin("light" if str(self.settings.get("theme", "dark")).lower() == "light" else "dark")
+        self._log_entries = []
         self._upd_timer = QTimer(self)
         self._upd_timer.setInterval(300)
         self._upd_timer.timeout.connect(self._poll_update)
@@ -351,14 +364,55 @@ class MainWindow(QMainWindow):
 
     def showEvent(self, event):
         super().showEvent(event)
+        self._apply_titlebar()
+
+    def _apply_titlebar(self):
+        """标题栏跟随主题（Win11/10 2004+ 的 immersive dark mode）。"""
         if sys.platform == "win32" and QApplication.platformName() == "windows":
             try:
                 fn = ctypes.windll.dwmapi.DwmSetWindowAttribute
-                for attr, n in [(20, 1), (35, 0x1D1A17)]:
+                rows = ([(20, 1), (35, 0x1D1A17)] if getattr(self, "_theme", "dark") == "dark"
+                        else [(20, 0), (35, 0xFFFFFF), (36, 0x25201A)])
+                for attr, n in rows:
                     val = ctypes.c_int(n)
                     fn(int(self.winId()), attr, ctypes.byref(val), 4)
             except (OSError, AttributeError):
                 pass
+
+    def _toggle_theme(self):
+        new = "light" if getattr(self, "_theme", "dark") == "dark" else "dark"
+        self._theme = apply_skin(new)
+        self._apply_titlebar()
+        self._refresh_theme_icons()
+        self._rerender_log()
+        if hasattr(self, "btn_theme"):
+            self.btn_theme.setToolTip("切换到明亮主题" if new == "dark" else "切换到暗色主题（方舟风）")
+            self.btn_theme.setIcon(icon("sun" if new == "dark" else "moon", _st.ICON_TONE))
+        self.append_log("主题切换为：" + ("明亮" if new == "light" else "暗色"), "dim")
+        try:
+            self.persist()
+        except Exception:
+            pass
+
+    def _refresh_theme_icons(self):
+        """换主题后把图标、logo 按新配色重画（QSS 覆盖不到的 QIcon / QPixmap）。"""
+        try:
+            for b in self.findChildren(QToolButton):
+                g = b.property("glyph")
+                if g and b is not getattr(self, "btn_theme", None):
+                    b.setIcon(icon(g, _st.ICON_TONE if b.objectName() == "bare" else _st.BTN_TONE))
+            for b in self.findChildren(QPushButton):
+                g = b.property("glyph")
+                if g:
+                    b.setIcon(icon(g, _st.BTN_TONE))
+            if hasattr(self, "brand_mark"):
+                self.brand_mark.setPixmap(icon("mark").pixmap(QSize(25, 25), self.devicePixelRatioF()))
+            if hasattr(self, "act_globe"):
+                self.act_globe.setIcon(icon("globe", _st.ICON_TONE))
+            if hasattr(self, "btn_go"):
+                self.btn_go.setIcon(icon("forward", _st.BTN_TONE))
+        except Exception:
+            pass
 
     def _build_browser(self):
         left = QWidget()
@@ -384,10 +438,10 @@ class MainWindow(QMainWindow):
         self.url_edit.setPlaceholderText("输入网址或搜索内容")
         self.url_edit.setAccessibleName("地址栏")
         self.url_edit.setFixedHeight(35)
-        self.url_edit.addAction(icon("globe"), QLineEdit.LeadingPosition)
+        self.act_globe = self.url_edit.addAction(icon("globe", _st.ICON_TONE), QLineEdit.LeadingPosition)
         self.url_edit.returnPressed.connect(self.navigate)
         self.url_edit.setMinimumWidth(82)
-        self.btn_go = self.url_edit.addAction(icon("forward", "#dfe4e7"), QLineEdit.TrailingPosition)
+        self.btn_go = self.url_edit.addAction(icon("forward", _st.BTN_TONE), QLineEdit.TrailingPosition)
         self.btn_go.setToolTip("前往")
         self.btn_go.triggered.connect(self.navigate)
         r.addSpacing(9)
@@ -466,11 +520,16 @@ class MainWindow(QMainWindow):
         t = QHBoxLayout(top)
         t.setContentsMargins(20, 0, 17, 0)
         t.setSpacing(9)
-        mark = QLabel()
-        mark.setPixmap(icon("mark").pixmap(QSize(25, 25), self.devicePixelRatioF()))
-        t.addWidget(mark)
+        self.brand_mark = QLabel()
+        self.brand_mark.setPixmap(icon("mark").pixmap(QSize(25, 25), self.devicePixelRatioF()))
+        t.addWidget(self.brand_mark)
         t.addWidget(label("WebAssistant", "brand"))
         t.addStretch()
+        _dark_now = getattr(self, "_theme", "dark") == "dark"
+        self.btn_theme = tool("sun" if _dark_now else "moon",
+                              "切换到明亮主题" if _dark_now else "切换到暗色主题（方舟风）",
+                              self._toggle_theme, 32, 19)
+        t.addWidget(self.btn_theme)
         self.btn_help = tool("help", "使用说明  F1", self.show_guide, 32, 19)
         self.btn_settings = tool("settings", "设置  Ctrl + ,", self.open_settings, 32, 20)
         t.addWidget(self.btn_help)
@@ -836,6 +895,7 @@ class MainWindow(QMainWindow):
             "sidebar": self.panel.width() if hasattr(self, "panel") else 398,
             "update_channel": self.combo_channel.currentData() or "xget",
             "update_check": self.chk_update.isChecked(),
+            "theme": getattr(self, "_theme", "dark"),
         }
         try:
             f = SETTINGS.with_suffix(".tmp")
@@ -939,10 +999,24 @@ class MainWindow(QMainWindow):
         self.log_view.clear()
 
     def append_log(self, text, level="info"):
+        ts = time.strftime("%H:%M:%S")
+        if not hasattr(self, "_log_entries"):
+            self._log_entries = []
+        self._log_entries.append((ts, str(text), level))
+        if len(self._log_entries) > 1500:
+            self._log_entries = self._log_entries[-1200:]
+        self._append_log_line(ts, str(text), level)
+        if self.last_run_dir:
+            try:
+                with (self.last_run_dir / "agent.log").open("a", encoding="utf-8") as log:
+                    log.write(f"{ts} [{level}] {text}\n")
+            except OSError:
+                pass
+
+    def _append_log_line(self, ts, text, level):
         view = self.log_view
         bar = view.verticalScrollBar()
         self._follow_log = bar.maximum() - bar.value() <= 6
-        ts = time.strftime("%H:%M:%S")
         cursor = QTextCursor(view.document())
         cursor.movePosition(QTextCursor.End)
         if not view.document().isEmpty():
@@ -954,19 +1028,22 @@ class MainWindow(QMainWindow):
         font = QFont("Consolas")
         font.setPixelSize(12)
         stamp.setFont(font)
-        stamp.setForeground(QColor("#929da3"))
+        stamp.setForeground(QColor("#929da3" if getattr(self, "_theme", "dark") == "dark" else "#54636b"))
         cursor.insertText(ts + "   ", stamp)
         msg = QTextCharFormat()
         msg.setForeground(QColor(LOG_COLORS.get(level, LIGHT)))
         cursor.insertText(str(text), msg)
         if self._follow_log:
             bar.setValue(bar.maximum())
-        if self.last_run_dir:
-            try:
-                with (self.last_run_dir / "agent.log").open("a", encoding="utf-8") as log:
-                    log.write(f"{ts} [{level}] {text}\n")
-            except OSError:
-                pass
+
+    def _rerender_log(self):
+        """换主题后按新配色重画已有日志。"""
+        try:
+            self.log_view.clear()
+            for ts, text, level in list(getattr(self, "_log_entries", [])):
+                self._append_log_line(ts, text, level)
+        except Exception:
+            pass
 
     def open_folder(self, path):
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
