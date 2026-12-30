@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
-"""WebPilot 启动入口。
+"""WebAssistant 启动入口。
 
 用法：
     python run.py                        # 打开图形界面
-    python run.py --selftest URL TASK    # 无人值守自检（跑完自动退出）
+    python run.py --selftest             # 无人值守自检（跑完自动退出）
 """
+
 import ctypes
 import os
 import sys
@@ -20,9 +21,10 @@ if "--watch-pid" in sys.argv:
         _hwnd = int(sys.argv[_i + 2])
         import ctypes as _c
         import time as _t
+
         _u = _c.windll.user32
         _k = _c.windll.kernel32
-        _h = _k.OpenProcess(0x00100000 | 0x0001, False, _pid)   # SYNCHRONIZE | TERMINATE
+        _h = _k.OpenProcess(0x00100000 | 0x0001, False, _pid)  # SYNCHRONIZE | TERMINATE
         if _h:
             while True:
                 _t.sleep(0.5)
@@ -34,26 +36,11 @@ if "--watch-pid" in sys.argv:
     except Exception:
         pass
     sys.exit(0)
-BASE_DIR = (Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parent)
-
-# 打包成无控制台程序时 stdout/stderr 是 None，print 会抛异常——先兜底成 selftest.log 或 devnull
+BASE_DIR = Path(sys.executable if FROZEN else __file__).resolve().parent
 if sys.stdout is None or sys.stderr is None:
-    _log = None
-    if "--selftest" in sys.argv:
-        _log = open(BASE_DIR / "selftest.log", "w", encoding="utf-8", buffering=1)
-    else:
-        _log = open(os.devnull, "w", encoding="utf-8")
-    if sys.stdout is None:
-        sys.stdout = _log
-    if sys.stderr is None:
-        sys.stderr = _log
-
-# 窗口被遮挡/最小化时 Chromium 会停止渲染，截图就会是半帧——关掉遮挡节流
-os.environ.setdefault(
-    "QTWEBENGINE_CHROMIUM_FLAGS",
-    "--disable-backgrounding-occluded-windows --disable-renderer-backgrounding "
-    "--disable-features=CalculateNativeWinOcclusion",
-)
+    output = open(os.devnull, "w", encoding="utf-8")
+    sys.stdout = sys.stdout or output
+    sys.stderr = sys.stderr or output
 
 from PySide6.QtCore import QCoreApplication, Qt, QTimer
 
@@ -62,6 +49,14 @@ QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts, True)
 from PySide6.QtNetwork import QNetworkProxyFactory  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+if (
+    "--selftest" in sys.argv
+    and "WEBASSISTANT_DATA_DIR" not in os.environ
+    and "WEBPILOT_DATA_DIR" not in os.environ
+):
+    import tempfile
+
+    os.environ["WEBASSISTANT_DATA_DIR"] = tempfile.mkdtemp(prefix="webassistant-check-")
 from ui import MainWindow  # noqa: E402
 
 
@@ -69,8 +64,9 @@ def _single_instance() -> bool:
     """同一个程序只允许开一个：第二个实例直接退出，避免多个进程抢 WebView2 用户目录。"""
     try:
         k32 = ctypes.windll.kernel32
-        h = k32.CreateMutexW(None, False, "Global\\WebPilot_SingleInstance")
-        if k32.GetLastError() == 183:      # ERROR_ALREADY_EXISTS
+        k32.CreateMutexW.restype = ctypes.c_void_p
+        h = k32.CreateMutexW(None, False, "Global\\WebAssistant_SingleInstance")
+        if k32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
             return False
         globals()["_MUTEX"] = h
         return True
@@ -78,48 +74,21 @@ def _single_instance() -> bool:
         return True
 
 
-def main() -> int:
-    QNetworkProxyFactory.setUseSystemConfiguration(True)
-    app = QApplication(sys.argv)
-    app.setApplicationName("WebPilot")
-    if "--selftest" not in sys.argv and not _single_instance():
-        from PySide6.QtWidgets import QMessageBox
-        box = QMessageBox(QMessageBox.Information, "WebPilot", "WebPilot 已经在运行了，请用已经打开的窗口。")
-        box.setWindowFlag(Qt.WindowStaysOnTopHint, True)
-        QTimer.singleShot(2500, box.accept)      # 2.5 秒后自动关，避免又卡一个进程
-        box.exec()
-        return 0
-
-    win = MainWindow()
-    args = sys.argv[1:]
-    if args and args[0] == "--selftest":
-        url = args[1] if len(args) > 1 else "https://www.baidu.com"
-        task = args[2] if len(args) > 2 else "在搜索框输入“今日天气”，点搜索，读出第一条结果标题"
-        mode = args[3] if len(args) > 3 else "annotated"
-        win.run_selftest(url, task, mode)
-        QTimer.singleShot(600_000, lambda: (print("[SELFTEST] TIMEOUT", flush=True), win.close()))
-    else:
-        win.show()
-        _spawn_watchdog(win)
-    app.exec()
-    rc = 3 if win.last_ok is None else (0 if win.last_ok else 1)
-    try:
-        sys.stdout.flush()
-        sys.stderr.flush()
-    except Exception:
-        pass
-    hard_exit(rc)
-
-
 def _spawn_watchdog(win) -> None:
     """另起一个自己（--watch-pid）盯着主窗口：窗口一没就 TerminateProcess 主进程。"""
     try:
         import subprocess
+
         hwnd = int(win.winId())
-        flags = 0x00000008 | 0x08000000      # DETACHED_PROCESS | CREATE_NO_WINDOW
-        subprocess.Popen([sys.executable, "--watch-pid", str(os.getpid()), str(hwnd)],
-                         creationflags=flags, close_fds=True,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+        flags = 0x00000008 | 0x08000000  # DETACHED_PROCESS | CREATE_NO_WINDOW
+        subprocess.Popen(
+            [sys.executable, "--watch-pid", str(os.getpid()), str(hwnd)],
+            creationflags=flags,
+            close_fds=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+        )
     except Exception:
         pass
 
@@ -129,6 +98,10 @@ def hard_exit(code: int):
     TerminateProcess 由内核直接杀，不给 .NET 收尾的机会。"""
     try:
         k32 = ctypes.windll.kernel32
+        # HANDLE is pointer-sized. Without a signature the -1 pseudo-handle can
+        # be widened to 0x00000000ffffffff and fail on a 64-bit host.
+        k32.GetCurrentProcess.restype = ctypes.c_void_p
+        k32.TerminateProcess.argtypes = [ctypes.c_void_p, ctypes.c_uint]
         k32.TerminateProcess(k32.GetCurrentProcess(), int(code))
     except Exception:
         pass
@@ -136,6 +109,39 @@ def hard_exit(code: int):
         os._exit(code)
     except Exception:
         pass
+
+
+def main() -> int:
+    QNetworkProxyFactory.setUseSystemConfiguration(True)
+    app = QApplication(sys.argv)
+    app.setApplicationName("WebAssistant")
+    if "--selftest" not in sys.argv and not _single_instance():
+        from PySide6.QtWidgets import QMessageBox
+
+        box = QMessageBox(
+            QMessageBox.Information, "WebAssistant", "WebAssistant 已经在运行了，请用已经打开的窗口。"
+        )
+        box.setWindowFlag(Qt.WindowStaysOnTopHint, True)
+        QTimer.singleShot(2500, box.accept)  # 2.5 秒后自动关，避免又卡一个进程
+        box.exec()
+        return 0
+
+    win = MainWindow()
+    if "--selftest" in sys.argv and (os.getenv("WEBASSISTANT_CAPTURE") or os.getenv("WEBPILOT_ARK_CAPTURE")):
+        win.setWindowFlag(Qt.WindowStaysOnTopHint, True)
+    win.show()
+    if "--selftest" in sys.argv:
+        win.self_check()
+    elif FROZEN:
+        _spawn_watchdog(win)
+    app.exec()
+    rc = int("--selftest" in sys.argv and not win.last_ok)
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except Exception:
+        pass
+    hard_exit(rc)
 
 
 if __name__ == "__main__":

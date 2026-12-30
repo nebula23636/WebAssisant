@@ -870,7 +870,7 @@ class DeepSeekClient(QObject):
             from updater import APP_VERSION as _ver
         except Exception:
             _ver = "1.0"
-        req.setRawHeader(b"User-Agent", ("WebPilot/" + _ver).encode("utf-8"))
+        req.setRawHeader(b"User-Agent", ("WebAssistant/" + _ver).encode("utf-8"))
         if "opencode.ai" in (cfg.base_url or "") and cfg.session_id:
             req.setRawHeader(b"x-opencode-session", cfg.session_id.encode("utf-8"))
         req.setTransferTimeout(180000)

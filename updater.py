@@ -1,15 +1,15 @@
 # -*- coding: utf-8 -*-
-"""WebPilot 自动更新。
+"""WebAssistant 自动更新。
 
 发布结构（GitHub Releases）：
     tag:   v1.0.0
-    资产:  WebPilot-1.0.0.zip   —— 解压后是程序目录内容（WebPilot.exe、_internal、使用说明.txt），不含源码
+    资产:  WebAssistant-1.0.0.zip   —— 解压后是程序目录内容（WebAssistant.exe、_internal、使用说明.txt），不含源码
 
 更新流程：
     1. 启动时（或手动点「检查更新」）请求 GitHub API 的 releases/latest
     2. 版本号比当前新 → 下载资产（渠道可选：GitHub 直连 / xget 镜像 / 自定义前缀）
-    3. 解压到 %LOCALAPPDATA%\\WebPilot\\update\\new
-    4. 写 apply.bat：杀 WebPilot.exe → robocopy 覆盖 → 重新启动
+    3. 解压到 %LOCALAPPDATA%\\WebAssistant\\update\\new
+    4. 写 apply.bat：杀 WebAssistant.exe → robocopy 覆盖 → 重新启动
     5. 程序退出，bat 接管
 """
 from __future__ import annotations
@@ -24,10 +24,10 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-APP_VERSION = "1.0.10"
+APP_VERSION = "1.1.0"
 REPO = "nebula23636/WebAssisant"
 API_LATEST = "https://api.github.com/repos/%s/releases/latest" % REPO
-ASSET_PREFIX = "WebPilot"
+ASSET_PREFIX = "WebAssistant"
 
 # 更新渠道：base 用来把 https://github.com/<repo>/releases/download/... 换成镜像地址
 CHANNELS = {
@@ -36,7 +36,7 @@ CHANNELS = {
 }
 CHANNEL_LABELS = {"xget": "xget 镜像（国内可用）", "github": "GitHub 直连"}
 
-UA = "WebPilot-Updater/1.0"
+UA = "WebAssistant-Updater/1.0"
 
 
 def ver_tuple(v: str):
@@ -80,7 +80,7 @@ def check_latest(timeout: float = 12.0) -> dict:
 
 
 def pick_asset(info: dict) -> dict | None:
-    """挑 WebPilot 的 zip 资产。"""
+    """挑 WebAssistant 的 zip 资产。"""
     cands = [a for a in info.get("assets") or [] if a["name"].lower().endswith(".zip")
              and a["name"].lower().startswith(ASSET_PREFIX.lower())]
     if not cands:
@@ -125,7 +125,7 @@ def update_dir() -> Path:
         from paths import user_dir
         base = user_dir() / "update"
     except Exception:
-        base = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "WebPilot" / "update"
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "WebAssistant" / "update"
     base.mkdir(parents=True, exist_ok=True)
     return base
 
@@ -138,7 +138,7 @@ def prepare(zip_path: Path) -> Path:
     new_dir.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(zip_path) as z:
         names = z.namelist()
-        # 如果压缩包里多套了一层目录（WebPilot/xxx），剥掉这层
+        # 如果压缩包里多套了一层目录（WebAssistant/xxx），剥掉这层
         prefix = ""
         parts = names[0].split("/") if names else []
         if parts and all(n.startswith(parts[0] + "/") for n in names if n.strip()):
@@ -168,13 +168,13 @@ def spawn_apply(new_dir: Path, install: Path) -> Path:
         "@echo off\r\n"
         "chcp 65001 >nul\r\n"
         "echo [%date% %time%] apply start > \"%~dp0apply.log\"\r\n"
-        "taskkill /F /IM WebPilot.exe >nul 2>nul\r\n"
+        "taskkill /F /IM WebAssistant.exe >nul 2>nul\r\n"
         "timeout /t 2 /nobreak >nul\r\n"
         "robocopy \"%s\" \"%s\" /E /IS /IT /NFL /NDL /NJH /NJS /NC /NS /NP >> \"%~dp0apply.log\" 2>&1\r\n"
         "echo [%date% %time%] robocopy rc=%%ERRORLEVEL%% >> \"%~dp0apply.log\"\r\n"
         "start \"\" \"%s\"\r\n"
         "echo [%date% %time%] restarted >> \"%~dp0apply.log\"\r\n"
-        % (str(new_dir), str(install), str(install / "WebPilot.exe")),
+        % (str(new_dir), str(install), str(install / "WebAssistant.exe")),
         encoding="utf-8")
     flags = 0x00000008 | 0x08000000        # DETACHED_PROCESS | CREATE_NO_WINDOW
     subprocess.Popen(["cmd", "/c", str(bat)], creationflags=flags, close_fds=True,

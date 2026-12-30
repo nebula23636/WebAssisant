@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """数据目录解析：设置 / cookie / 运行记录 / 浏览器 profile 都放这儿。
 
-默认在 %LOCALAPPDATA%\\WebPilot；想换地方按下面优先级来：
+默认在 %LOCALAPPDATA%\\WebAssistant；想换地方按下面优先级来：
 
-    1. 环境变量  WEBPILOT_DATA_DIR
+    1. 环境变量  WEBASSISTANT_DATA_DIR
     2. 程序目录下的 data_dir.txt（第一行写目录路径；界面上的「数据目录」按钮就是改这个文件）
-    3. %LOCALAPPDATA%\\WebPilot（默认）
+    3. %LOCALAPPDATA%\\WebAssistant（默认）
 
 数据目录里的内容：
     settings.json     界面设置、API Key
@@ -37,12 +37,20 @@ def config_file() -> Path:
 def default_dir() -> Path:
     base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
     if base:
+        return Path(base) / "WebAssistant"
+    return Path.home() / ".webpilot"
+
+
+def legacy_dir() -> Path:
+    """改名前的默认目录（WebPilot）。"""
+    base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
+    if base:
         return Path(base) / "WebPilot"
     return Path.home() / ".webpilot"
 
 
 def user_dir() -> Path:
-    env = os.environ.get("WEBPILOT_DATA_DIR", "").strip()
+    env = (os.environ.get("WEBASSISTANT_DATA_DIR", "") or os.environ.get("WEBPILOT_DATA_DIR", "")).strip()
     if env:
         return Path(env).expanduser()
     cf = config_file()
@@ -60,7 +68,7 @@ def user_dir() -> Path:
 
 def source() -> str:
     """当前数据目录是从哪儿来的：env / file / default（界面显示用）。"""
-    if os.environ.get("WEBPILOT_DATA_DIR", "").strip():
+    if os.environ.get("WEBASSISTANT_DATA_DIR", "").strip():
         return "env"
     cf = config_file()
     try:
@@ -83,3 +91,14 @@ def save_data_dir(path: str | None) -> None:
             pass
         return
     cf.write_text(str(Path(path).expanduser().resolve()) + "\n", encoding="utf-8")
+
+
+# ---- 旧版界面（方舟 UI）沿用的常量名 ----------------------------------------
+HOME = user_dir()
+DATA_DIR = HOME / "data"
+SETTINGS = HOME / "settings.json"
+RUNS = HOME / "runs"
+PROFILE = DATA_DIR / "wv2"
+CONFIG_FILE = config_file()
+APP_DIR = app_dir()
+COOKIES = DATA_DIR / "cookies.json"

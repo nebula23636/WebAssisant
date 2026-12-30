@@ -383,7 +383,7 @@ class _DotNetThread(threading.Thread):
             form.StartPosition = FormStartPosition.Manual
             form.Location = __import__("System.Drawing", fromlist=["Point"]).Point(-3000, -3000)
             form.Width, form.Height = 1000, 720
-            form.Text = "WebPilotBrowser"
+            form.Text = "WebAssistantBrowser"
 
             wv = WebView2()
             wv.Dock = DockStyle.Fill

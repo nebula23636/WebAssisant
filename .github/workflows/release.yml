@@ -26,20 +26,21 @@ jobs:
 
       - name: Build
         run: >
-          pyinstaller --noconfirm --clean --windowed --name WebPilot --icon app.ico
-          --add-data "app.ico;." --add-data "vendor/webview2;vendor/webview2"
+          pyinstaller --noconfirm --clean --windowed --name WebAssistant --icon assets/app.ico
+          --add-data "assets;assets" --add-data "vendor/webview2;vendor/webview2"
           --collect-all pythonnet --collect-all clr_loader
-          --hidden-import clr --hidden-import localcookies --hidden-import edgecookies --hidden-import updater
+          --hidden-import clr --hidden-import localcookies --hidden-import edgecookies
+          --hidden-import updater --hidden-import styles --hidden-import smoke
           run.py
 
       - name: Package
         shell: pwsh
         run: |
-          Copy-Item "使用说明.txt" "dist/WebPilot/使用说明.txt" -Force
+          Copy-Item "使用说明.txt" "dist/WebAssistant/使用说明.txt" -Force
           $ver = "${{ github.ref_name }}".TrimStart("v")
           if (-not $ver) { $ver = "0.0.0" }
-          Compress-Archive -Path "dist/WebPilot/*" -DestinationPath "WebPilot-$ver.zip" -Force
-          "ASSET=WebPilot-$ver.zip" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Compress-Archive -Path "dist/WebAssistant/*" -DestinationPath "WebAssistant-$ver.zip" -Force
+          "ASSET=WebAssistant-$ver.zip" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/')

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<title>起始页</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#e0e2e2;color:#192024;font-family:'Microsoft YaHei UI',sans-serif;height:100dvh;overflow:hidden}
+img{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;user-select:none;pointer-events:none}
+main{position:absolute;left:8.4%;top:14.5%;width:min(406px,42vw)}
+time{font:500 clamp(62px,min(9.5vw,12.4vh),119px)/1 'Bahnschrift','Segoe UI',sans-serif;letter-spacing:-.052em;display:block;margin:0 0 0 -.035em;font-variant-numeric:tabular-nums}
+.date{display:flex;align-items:center;gap:14px;font:500 clamp(13px,1.5vw,17px)/1.24 Bahnschrift,'Microsoft YaHei UI',sans-serif;letter-spacing:.08em;margin:clamp(6px,1.4vh,15px) 0 clamp(20px,3.9vh,38px) 2px;color:#313b40}
+#week{font:500 clamp(12px,1.36vw,15px)/1.2 'Microsoft YaHei UI';border-left:1px solid #899194;padding-left:15px;letter-spacing:.14em}
+form{display:flex;align-items:center;height:clamp(43px,6.3vh,54px);background:#fafbfa;border-radius:2px;border:1px solid #acb1b3;box-shadow:0 3px 9px #26303509;padding-left:15px;gap:12px}
+form:focus-within{border-color:#262e33;box-shadow:0 0 0 1px #262e33}svg{flex:none;width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}form>svg{color:#4d595d}
+input{padding:0;background:none;border:0;outline:none;font:14px 'Microsoft YaHei UI';flex:1;min-width:0;color:#242b2f}input::placeholder{color:#636e73}
+button{cursor:pointer;display:grid;place-items:center;border:none;background:transparent;flex:none;width:48px;height:100%;color:#1d2427}button:hover,button:focus-visible{background:#ffda42;color:#16191b}
+@media(max-aspect-ratio:11/10){img{object-fit:cover;object-position:56% 50%}main{left:6%;width:48vw}}
+@media(max-aspect-ratio:4/5){img{object-position:65% 50%}main{top:11%;width:58vw}}
+@media(min-aspect-ratio:17/10){img{object-fit:cover;object-position:50% 33%}main{top:11%;width:34vw}time{font-size:11.2vh}.date{margin:5px 0 21px 1px}}
+@media(max-height:550px){main{top:8%}.date{margin:6px 0 16px 0}}
+</style></head>
+<body><img src="relay.jpg" id="painting" alt="雾中的雪山与山脊上的通信站"><main>
+<time id="clock" aria-label="本地时间"></time><div class="date"><span id="date"></span><span id="week"></span></div>
+<form role="search" autocomplete="off"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.9"/><path d="m16 16 5 5"/></svg><input id="query" type="search" aria-label="搜索或输入网址" placeholder="搜索或输入网址" spellcheck="false"><button type="submit" aria-label="前往" title="前往"><svg viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></svg></button></form>
+</main><script>
+const $=id=>document.getElementById(id),pad=n=>('0'+n).slice(-2);
+function draw(){const d=new Date();$('clock').textContent=pad(d.getHours())+':'+pad(d.getMinutes());$('date').textContent=[d.getFullYear(),pad(d.getMonth()+1),pad(d.getDate())].join(' / ');$('week').textContent='星期'+'日一二三四五六'[d.getDay()]}
+draw();setInterval(draw,1000*10);
+document.querySelector('form').addEventListener('submit',event=>{event.preventDefault();const s=$('query').value.trim();if(!s){$('query').focus();return}let url;try{if(!/\s/.test(s)&&(/^(?:https?:\/\/|localhost[:/]|\[::1\])/i.test(s)||s.split('/')[0].includes('.'))){let candidate=new URL(/^https?:\/\//i.test(s)?s:(/^localhost[:/]|^127\./i.test(s)?'http://':'https://')+s);if(/^https?:$/.test(candidate.protocol)&&!candidate.username&&!candidate.password)url=candidate.href}}catch(e){}location.assign(url||'https://cn.bing.com/search?q='+encodeURIComponent(s))});
+</script></body></html>

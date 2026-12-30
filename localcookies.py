@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""从本机 Edge / Chrome 读取 cookie（解密后）合入 WebPilot 的 cookies.json。
+"""从本机 Edge / Chrome 读取 cookie（解密后）合入 WebAssistant 的 cookies.json。
 
-为什么：WebPilot 用的是独立的 WebView2 profile，里面只有自己站点的那几条 cookie，
+为什么：WebAssistant 用的是独立的 WebView2 profile，里面只有自己站点的那几条 cookie，
 和用户真实浏览器的画像对不上（没历史、没别的站点 cookie），平台能看出是"空壳环境"。
 把本机浏览器的 cookie 同步进来后，环境更接近用户平时用的浏览器，也省去重复登录。
 
@@ -169,7 +169,7 @@ def _key(c: dict):
 
 
 def merge_into(path: Path, cookies: list[dict]) -> int:
-    """把本机浏览器的 cookie 合进 WebPilot 的 cookies.json（已存在的不覆盖）。"""
+    """把本机浏览器的 cookie 合进 WebAssistant 的 cookies.json（已存在的不覆盖）。"""
     try:
         cur = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
     except Exception:
