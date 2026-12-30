@@ -79,13 +79,11 @@ DEFAULT_BOOKMARKS = [
     {"name": "百度", "url": "https://www.baidu.com/"},
     {"name": "必应", "url": "https://cn.bing.com/"},
 ]
-WHATS_NEW_TEXT = """【本次更新 · v1.3.1】
-1. 修复无边框窗口的两个问题：
-   · 最大化后点还原 / 双击还原，界面错位、重影、控件跑到窗口外面（计算客户区时用了旧的窗口矩形）；
-   · 最小化后再从任务栏恢复，窗口要再点一下才刷新出来。
-   现在客户区直接跟系统给的新窗口矩形走（最大化才收回到工作区），还原/恢复都会立刻正确重绘。
-2. v1.3.0 内容：无边框圆角窗口（右上角自绘 最小化 — / 最大化 □ / 关闭 ✕，按住顶部空白拖动、双击最大化、边缘缩放）、
-   白底 V/ 新图标、修复明亮主题下提示框黑底看不清。
+WHATS_NEW_TEXT = """【本次更新 · v1.3.2】
+1. 修复点“关闭 ✕”后窗口卡死、标题栏显示「WebAssistant（未响应）」的问题：WebView2 / .NET 收尾偶尔会卡在 shutdown()，
+   现在关闭时会立刻挂一个 0.8 秒后强制退出进程的保护线程（配合原有的看门狗双保险），点关闭后会很快退出。
+2. 回顾：v1.3.1 修复最大化还原 / 最小化恢复后界面错位不重绘；v1.3.0 无边框圆角窗口（右上角自绘 — □ ✕、顶部拖动、
+   双击最大化、边缘缩放）+ 白底 V/ 新图标 + 修亮色提示框黑底。
 
 【更多说明】
 · 本软件用支持视觉的模型（如 DeepSeek）截图内置浏览器画面、标注按钮等元素，
@@ -1858,11 +1856,35 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         if not self._shutting_down:
             self._shutting_down = True
-            self.stop_run()
+            try:
+                self.stop_run()
+            except Exception:
+                pass
             if not self._selftest:
-                self.persist()
-            self.view.shutdown()
+                try:
+                    self.persist()
+                except Exception:
+                    pass
+            # WebView2 / .NET 收尾偶尔会卡死（卡住时窗口挂成“未响应”）：
+            # 先挂一个 0.8 秒后自杀的线程，再做可能阻塞的 shutdown
+            threading.Thread(target=self._force_die, daemon=True).start()
+            try:
+                self.view.shutdown()
+            except Exception:
+                pass
         event.accept()
+
+    @staticmethod
+    def _force_die():
+        time.sleep(0.8)
+        try:
+            k32 = ctypes.windll.kernel32
+            k32.GetCurrentProcess.restype = ctypes.c_void_p
+            k32.TerminateProcess.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+            k32.TerminateProcess(k32.GetCurrentProcess(), 0)
+        except Exception:
+            pass
+        os._exit(0)
 
     def self_check(self):
         from smoke import Smoke
