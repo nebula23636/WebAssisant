@@ -24,7 +24,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-APP_VERSION = "1.1.1"
+APP_VERSION = "1.1.2"
 REPO = "nebula23636/WebAssisant"
 API_LATEST = "https://api.github.com/repos/%s/releases/latest" % REPO
 ASSET_PREFIX = "WebAssistant"
@@ -161,21 +161,26 @@ def install_dir() -> Path:
 
 
 def spawn_apply(new_dir: Path, install: Path) -> Path:
-    """写 apply.bat 并脱离启动（它等主进程退掉后覆盖文件并重启程序）。"""
+    """写 apply.bat 并脱离启动（它等主进程退掉后覆盖文件并重启程序）。
+
+    注意：这里不能用 Python 的 % 格式化拼 bat —— 批处理里的 %date% / %time% /
+    %~dp0 会被 Python 当成格式占位符（%d 报 "a real number is required"）。
+    """
     bat = update_dir() / "apply.bat"
-    log = update_dir() / "apply.log"
-    bat.write_text(
-        "@echo off\r\n"
-        "chcp 65001 >nul\r\n"
-        "echo [%date% %time%] apply start > \"%~dp0apply.log\"\r\n"
-        "taskkill /F /IM WebAssistant.exe >nul 2>nul\r\n"
-        "timeout /t 2 /nobreak >nul\r\n"
-        "robocopy \"%s\" \"%s\" /E /IS /IT /NFL /NDL /NJH /NJS /NC /NS /NP >> \"%~dp0apply.log\" 2>&1\r\n"
-        "echo [%date% %time%] robocopy rc=%%ERRORLEVEL%% >> \"%~dp0apply.log\"\r\n"
-        "start \"\" \"%s\"\r\n"
-        "echo [%date% %time%] restarted >> \"%~dp0apply.log\"\r\n"
-        % (str(new_dir), str(install), str(install / "WebAssistant.exe")),
-        encoding="utf-8")
+    exe = install / "WebAssistant.exe"
+    lines = [
+        "@echo off",
+        "chcp 65001 >nul",
+        'echo [apply] start > "%~dp0apply.log"',
+        "taskkill /F /IM WebAssistant.exe >nul 2>nul",
+        "timeout /t 2 /nobreak >nul",
+        'robocopy "%s" "%s" /E /IS /IT /NFL /NDL /NJH /NJS /NC /NS /NP >> "%%~dp0apply.log" 2>&1'
+        % (str(new_dir), str(install)),
+        'echo [apply] robocopy rc=%ERRORLEVEL% >> "%~dp0apply.log"',
+        'start "" "%s"' % str(exe),
+        'echo [apply] restarted >> "%~dp0apply.log"',
+    ]
+    bat.write_text("\n".join(lines) + "\r\n", encoding="utf-8")
     flags = 0x00000008 | 0x08000000        # DETACHED_PROCESS | CREATE_NO_WINDOW
     subprocess.Popen(["cmd", "/c", str(bat)], creationflags=flags, close_fds=True,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)

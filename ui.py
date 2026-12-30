@@ -74,9 +74,10 @@ except Exception:  # pragma: no cover - updater.py 缺失时仍可启动
     APP_VERSION = "0.0.0"
 
 SEEN_VERSION_MARK = HOME / ".seen_version"
-WHATS_NEW_TEXT = """【本次更新 · v1.1.1】
-1. 新增「明亮主题」：任务面板右上角 ☀ / ☾ 一键在 暗色（方舟风）/ 明亮 之间切换，自动记住选择；日志颜色、标题栏、图标、logo 都会跟着变。
-2. v1.1.0 内容：全新方舟风界面（起始页 / 设置页 / 步骤截图标签页 / 快捷键）、软件改名 WebAssistant、保留自动更新（设置 → 软件更新）、更新公告、从 Edge 同步登录、Edge 历史与 cookie 自动拉取、本地数据目录可改、OpenCode Go / Zen 支持。
+WHATS_NEW_TEXT = """【本次更新 · v1.1.2】
+1. 修复自动更新安装失败：下载完更新包后应用时报「%d format: a real number is required, not str」，导致更新装不上。这个问题 v1.0.x 和 v1.1.x 都有——旧版请先手动换一次 1.1.2，之后就能正常自动更新。
+2. v1.1.1：新增明亮主题，任务面板右上角 ☀ / ☾ 一键在 暗色（方舟风）/ 明亮 之间切换，自动记住。
+3. v1.1.0：全新方舟风界面（起始页 / 设置页 / 步骤截图 / 快捷键）、改名 WebAssistant、保留并接入自动更新 / 更新公告 / 从 Edge 同步登录 / Edge 历史与 cookie 自动拉取 / 本地数据目录可改 / OpenCode Go·Zen。
 
 【更多说明】
 · 本软件用支持视觉的模型（如 DeepSeek）截图内置浏览器画面、标注按钮等元素，
