@@ -1807,7 +1807,7 @@ class Agent(QObject):
                     sec = max(0.3, sec * random.uniform(0.85, 1.15))   # 别每一步都精确一样
                 self.log.emit("等 %s（模型判断）" % fmt_duration(sec), "dim")
                 return int(sec * 1000)
-        return self.cfg.step_delay_ms
+        return int(self.cfg.step_delay_ms * random.uniform(0.7, 1.35))
 
     def _after_action(self, act: dict, extra_ms: int = 0):
         """动作后等待：如果触发了跳转，先等加载完成，再补模型要求的稳定时间。"""

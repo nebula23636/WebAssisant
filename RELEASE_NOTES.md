@@ -1,3 +1,10 @@
+### 指纹自洽性修补
+
+- 移除 `navigator.userAgentData` 的 JS 覆写：品牌信息已由 CDP `Emulation.setUserAgentOverride` 的 `userAgentMetadata` 处理，实测 `userAgentData.brands` 与 `getHighEntropyValues().fullVersionList` 均为普通 Edge 品牌，getter 为原生 `[native code]`，`brands` 为 frozen 数组（此前是被替换的 `() => fake` 与普通数组）。
+- `outerWidth` / `outerHeight` 的补边 getter 通过 `Function.prototype.toString` 伪装为原生访问器（此前 `get.toString()` 会直接露出 `return window.innerWidth + 16` 源码）。
+- 动作后的等待间隔改为 `step_delay_ms` 的 0.7~1.35 倍随机抖动，不再固定 900ms。
+- 保留 1.4.1 的全部反检测与拟人虚拟鼠标改动。
+
 ### 反检测回归与拟人操作
 
 - 恢复 1.3.x 被移除的反检测：隐藏 `window.chrome.webview`、`navigator.userAgentData` 剔除 WebView2 品牌、`outerWidth/outerHeight` 补浏览器边框、CDP 覆盖 `Sec-CH-UA` 为普通 Edge 品牌表、`Emulation.setFocusEmulationEnabled` + `Page.setWebLifecycleState("active")`。

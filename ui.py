@@ -79,12 +79,10 @@ DEFAULT_BOOKMARKS = [
     {"name": "百度", "url": "https://www.baidu.com/"},
     {"name": "必应", "url": "https://cn.bing.com/"},
 ]
-WHATS_NEW_TEXT = """【v1.4.1 · 反检测与拟人操作回归】
-恢复 WebView2 指纹隐藏：抹掉 window.chrome.webview、去掉 client hints 里的 WebView2 品牌、补 outer 尺寸，并让页面以为在前台。
-请求头 Sec-CH-UA 换成普通 Edge 品牌表。
-虚拟鼠标升级：贝塞尔弧线移动、偶发电弧与过冲回弹、到达后悬停再按、按压 60~130ms 带轻微位移、滚轮先移动再分段滚。
-空闲微动改为低概率稀疏触发，不再固定节奏抖动。
-页面注入的探针/监视器全局名每次启动随机化并设为不可枚举，不再留下固定的 __wp 名字。"""
+WHATS_NEW_TEXT = """【v1.4.2 · 指纹自洽性修补】
+去掉多余的 navigator.userAgentData JS 覆盖：品牌已由请求层 UA-CH 处理，getter 恢复原生、brands 恢复 frozen。
+outerWidth/outerHeight 的 getter 做 toString 原生化，不再露出 JS 源码。
+动作间隔在 0.7~1.35 倍之间随机抖动，不再固定 900ms 节奏。"""
 
 
 def load_dotenv_key(var: str) -> str:

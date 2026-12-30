@@ -103,8 +103,10 @@ KEEP_CSS_JS = _KEEP_CSS_TMPL.replace("__KEEPCTL__", stealth.KEEP_CTL).replace("_
 
 # 反检测指纹补丁（文档创建时注入）：
 #  1) 抹掉 WebView2 特有对象 window.chrome.webview（普通 Edge 页面没有）
-#  2) userAgentData.brands / 高熵 Client Hints 里剔掉 "Microsoft Edge WebView2" 品牌
-#  3) outerWidth / outerHeight 补出浏览器边框（WebView2 里 outer==inner 很扎眼）
+#  2) outerWidth / outerHeight 补出浏览器边框（WebView2 里 outer==inner 很扎眼），
+#     并让这两个 getter 的 Function.prototype.toString 显示为原生
+# 注：userAgentData.brands 的品牌已在请求层由 CDP Emulation.setUserAgentOverride 的
+#     userAgentMetadata 处理干净（实测原生 getter、native frozen 数组），故不再用 JS 覆写。
 HIDE_FP_JS = r"""
 (() => {
   try {
@@ -115,22 +117,22 @@ HIDE_FP_JS = r"""
     }
   } catch (e) {}
   try {
-    const uad = navigator.userAgentData;
-    if (uad && Array.isArray(uad.brands)) {
-      const brands = uad.brands
-        .filter(b => !/webview/i.test(b.brand || ''))
-        .map(b => ({brand: b.brand, version: b.version}));
-      const fake = {
-        brands: brands, mobile: uad.mobile, platform: uad.platform,
-        getHighEntropyValues: (hints) => uad.getHighEntropyValues(hints).then(v => { v.brands = brands; return v; }),
-        toJSON() { return {brands: brands, mobile: uad.mobile, platform: uad.platform}; }
-      };
-      Object.defineProperty(Navigator.prototype, 'userAgentData', {get: () => fake, configurable: true});
-    }
-  } catch (e) {}
-  try {
-    Object.defineProperty(window, 'outerWidth', {get() { return window.innerWidth + 16; }, configurable: true});
-    Object.defineProperty(window, 'outerHeight', {get() { return window.innerHeight + 88; }, configurable: true});
+    const getW = function () { return window.innerWidth + 16; };
+    const getH = function () { return window.innerHeight + 88; };
+    Object.defineProperty(window, 'outerWidth', {get: getW, configurable: true});
+    Object.defineProperty(window, 'outerHeight', {get: getH, configurable: true});
+    const ts = Function.prototype.toString;
+    const map = new Map();
+    map.set(getW, 'function get outerWidth() { [native code] }');
+    map.set(getH, 'function get outerHeight() { [native code] }');
+    const masked = new Proxy(ts, {
+      apply(target, thisArg, args) {
+        const fn = (args && args.length) ? args[0] : thisArg;
+        if (map.has(fn)) return map.get(fn);
+        return Reflect.apply(target, thisArg, args);
+      }
+    });
+    Object.defineProperty(Function.prototype, 'toString', {value: masked, writable: true, configurable: true, enumerable: false});
   } catch (e) {}
 })();
 """
