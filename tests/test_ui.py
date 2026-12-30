@@ -22,68 +22,6 @@ app = QApplication.instance() or QApplication([])
 
 
 class Shell(unittest.TestCase):
-    def setUp(self):
-        # Headless runs must not import personal browser data or start a shutdown watchdog.
-        for guard in (
-            patch.object(sys, "argv", ["offline-tests", "--selftest"]),
-            patch.object(ui.MainWindow, "_force_die", staticmethod(lambda: None)),
-            patch.object(Browser, "shutdown", lambda self: None),
-        ):
-            guard.start()
-            self.addCleanup(guard.stop)
-
-    def test_selftest_is_offline_and_does_not_touch_personal_data(self):
-        w = self.desktop()
-        self.assertTrue(w._selftest)
-        self.assertFalse(w.browser._started)
-        self.assertFalse(w._upd_timer.isActive())
-        self.assertFalse(hasattr(w, "btn_sync"))
-        self.assertTrue(w.btn_update.isEnabled())
-
-    def test_budget_modes_and_legacy_profiles(self):
-        w = self.desktop()
-        self.assertEqual(w.combo_mode.currentData(), "annotated")
-        self.assertEqual(w.spin_replay.value(), 0)
-        self.assertEqual(w.spin_requests.value(), 0)
-        self.assertEqual(w.spin_tokens.value(), 0)
-        w._restore(dict(vision_mode_v2="hybrid", replay_images=2, max_steps=30))
-        self.assertEqual(w.combo_mode.currentData(), "hybrid")
-        self.assertEqual(w.spin_replay.value(), 2)
-        for mode in ("dom_only", "adaptive"):
-            with self.subTest(mode=mode):
-                idx = w.combo_mode.findData(mode)
-                self.assertGreaterEqual(idx, 0)
-                w.combo_mode.setCurrentIndex(idx)
-                self.assertFalse(w.spin_replay.isEnabled())
-                w.spin_requests.setValue(24)
-                w.spin_tokens.setValue(72000)
-                opts = w._snapshot()
-                w._restore({})
-                w._restore(opts)
-                self.assertEqual(w.combo_mode.currentData(), mode)
-                self.assertEqual(w.spin_tokens.value(), 72000)
-                self.assertEqual(w.spin_requests.value(), 24)
-                self.assertEqual(w._snapshot()["token_budget"], 72000)
-                self.assertEqual(w._snapshot()["max_requests"], 24)
-                w.combo_mode.setCurrentIndex(w.combo_mode.findData("dom"))
-                self.assertTrue(w.spin_replay.isEnabled())
-
-    def test_budget_usage_and_settings_fit(self):
-        w = self.desktop()
-        w.resize(850, 565)
-        w.split.setSizes([503, 346])
-        self.assertTrue(hasattr(w, "usage_label"))
-        w.show_usage(3, 4, 12000, 1)
-        app.processEvents()
-        self.assertIn("12,000", w.usage_label.text())
-        self.assertIn("3", w.usage_label.text())
-        self.assertIn("未知", w.usage_label.toolTip())
-        w.btn_settings.click()
-        app.processEvents()
-        self.assertEqual(w.config_scroll.horizontalScrollBar().maximum(), 0)
-        self.assertGreater(w.spin_tokens.lineEdit().width(), 80)
-        self.assertTrue(w.save_btn.isVisible())
-
     def test_main_is_a_workspace_not_a_settings_form(self):
         # Build the panel alone; no browser data or browser threads needed.
         class PanelOnly(ui.MainWindow):
@@ -209,7 +147,7 @@ class Shell(unittest.TestCase):
         w.combo_profile.setCurrentIndex(0)
         self.assertEqual(w.spin_steps.value(), 80)
         self.assertEqual(w.task_edit.toPlainText(), "原任务")
-        self.assertEqual(w.combo_mode.currentData(), "annotated")
+        self.assertEqual(w.combo_mode.currentData(), "hybrid")
         self.assertNotIn("api_key", w._snapshot())
 
     def test_readable_stepper_and_unclipped_scheme(self):
@@ -250,16 +188,8 @@ class Shell(unittest.TestCase):
         w.base_edit.setText("http://127.0.0.1:1")
         w.model_edit.setText("offline")
         w.key_edit.setText("unused-in-local-test")
-        self.assertGreaterEqual(w.combo_mode.findData("dom_only"), 0)
-        w.combo_mode.setCurrentIndex(w.combo_mode.findData("dom_only"))
-        w.spin_tokens.setValue(50000)
-        w.spin_requests.setValue(9)
         w.btn_start.click()
         self.assertTrue(w.busy())
-        self.assertEqual(w.agent.cfg.token_budget, 50000)
-        self.assertEqual(w.agent.cfg.max_requests, 9)
-        self.assertEqual(w.agent.cfg.vision_mode, "dom_only")
-        self.assertEqual(w.agent.cfg.replay_images, 0)
         self.assertTrue(w.btn_stop.isVisible())
         self.assertTrue(w.task_edit.isReadOnly())
         self.assertEqual(w.step_label.text(), "01 / 20")

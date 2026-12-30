@@ -114,8 +114,7 @@ def hard_exit(code: int):
 def main() -> int:
     QNetworkProxyFactory.setUseSystemConfiguration(True)
     app = QApplication(sys.argv)
-    app.setApplicationName("webassistant")
-    app.setApplicationDisplayName("webassistant")
+    app.setApplicationName("WebAssistant")
     if "--selftest" not in sys.argv and not _single_instance():
         from PySide6.QtWidgets import QMessageBox
 

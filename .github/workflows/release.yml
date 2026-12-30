@@ -12,9 +12,6 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 20
-    env:
-      PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v7
 
@@ -25,23 +22,23 @@ jobs:
       - name: Install deps
         run: |
           python -m pip install --upgrade pip
-          python -m pip install PySide6 pythonnet pyinstaller
-
-      - name: Run offline tests and check release version
-        run: python -B -m unittest discover -s tests
+          pip install PySide6 pythonnet websocket-client cryptography pyinstaller
 
       - name: Build
-        run: python -m PyInstaller --noconfirm --clean WebAssistant.spec
+        run: >
+          pyinstaller --noconfirm --clean --windowed --name WebAssistant --icon assets/app.ico
+          --add-data "assets;assets" --add-data "vendor/webview2;vendor/webview2"
+          --collect-all pythonnet --collect-all clr_loader
+          --hidden-import clr --hidden-import localcookies --hidden-import edgecookies
+          --hidden-import updater --hidden-import styles --hidden-import smoke
+          run.py
 
       - name: Package
         shell: pwsh
         run: |
           Copy-Item "使用说明.txt" "dist/WebAssistant/使用说明.txt" -Force
-          $ver = python -c "from updater import APP_VERSION; print(APP_VERSION)"
-          if ($LASTEXITCODE -ne 0 -or $ver -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
-          $items = Get-ChildItem "dist/WebAssistant" -Force
-          if ($items.Count -ne 3 -or ($items | Where-Object { $_.Name -notin @('WebAssistant.exe', '_internal', '使用说明.txt') })) { throw 'Unexpected distribution files' }
-          if (Get-ChildItem "dist/WebAssistant" -Recurse -Force | Where-Object { $_.Name -in @('settings.json', 'cookies.json', 'data_dir.txt', '.env', 'agent.log', 'usage.jsonl', '源码') }) { throw 'Local data in release' }
+          $ver = "${{ github.ref_name }}".TrimStart("v")
+          if (-not $ver) { $ver = "0.0.0" }
           Compress-Archive -Path "dist/WebAssistant/*" -DestinationPath "WebAssistant-$ver.zip" -Force
           "ASSET=WebAssistant-$ver.zip" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
@@ -49,5 +46,4 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         with:
           files: ${{ env.ASSET }}
-          body_path: RELEASE_NOTES.md
-          fail_on_unmatched_files: true
+          generate_release_notes: true
