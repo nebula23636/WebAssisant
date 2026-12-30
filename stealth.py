@@ -15,3 +15,7 @@ WATCH = "__w%s_w" % _TAG
 PROBE = "__w%s_p" % _TAG
 KEEP_CTL = "__w%s_k" % _TAG
 KEEP_CSS = "__w%s_c" % _TAG
+OPEN_SHIM = "__w%s_o" % _TAG     # window.open 垫片标记
+OPENED = "__w%s_u" % _TAG        # 最近一次 window.open 的地址（调试用）
+SHIM_ERR = "__w%s_e" % _TAG      # 垫片写表单失败时的错误
+FROM_URL = "__w%s_f" % _TAG      # sessionStorage 里记的“作业/考试列表”地址

@@ -79,10 +79,10 @@ DEFAULT_BOOKMARKS = [
     {"name": "百度", "url": "https://www.baidu.com/"},
     {"name": "必应", "url": "https://cn.bing.com/"},
 ]
-WHATS_NEW_TEXT = """【v1.4.2 · 指纹自洽性修补】
-去掉多余的 navigator.userAgentData JS 覆盖：品牌已由请求层 UA-CH 处理，getter 恢复原生、brands 恢复 frozen。
-outerWidth/outerHeight 的 getter 做 toString 原生化，不再露出 JS 源码。
-动作间隔在 0.7~1.35 倍之间随机抖动，不再固定 900ms 节奏。"""
+WHATS_NEW_TEXT = """【v1.4.3 · 修复「开始答题」等新窗口按钮】
+恢复 1.4.0 被删掉的 window.open 垫片：无地址的 window.open() 返回假窗口，往里面写的表单/跳转在当前视图完成；带地址的直接同页跳。
+恢复 window.close()/opener 回「作业考试」列表的翻译，恢复 beforeunload 拦截和原生弹窗自动确认。
+垫片相关全局名同样随机化、不可枚举，旧 __wp* 名字不再出现。"""
 
 
 def load_dotenv_key(var: str) -> str:

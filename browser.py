@@ -202,6 +202,137 @@ _WATCH_TMPL = r"""
 """
 WATCH_JS = _WATCH_TMPL.replace("__WATCH__", stealth.WATCH)
 
+# window.open 垫片：站点用 window.open()（无地址）再 document.write 表单/跳转来打开答题页；
+# 嵌入浏览器没有真新窗口，这里把两种写法都接管成「在当前视图里完成」，登录态和 SPA 上下文不丢。
+_OPEN_SHIM_TMPL = r"""
+(() => {
+  if (window.__SHIM__) return;
+  try {
+    Object.defineProperty(window, '__SHIM__', {value: true, writable: true, configurable: true, enumerable: false});
+  } catch (e) { window.__SHIM__ = true; }
+  try {
+    Object.defineProperty(window, '__OPENED__', {value: '', writable: true, configurable: true, enumerable: false});
+    Object.defineProperty(window, '__SHIMERR__', {value: '', writable: true, configurable: true, enumerable: false});
+  } catch (e) {}
+  // 记住“作业/考试”列表地址：答题页里的“返回作业考试”靠 window.close() / opener 回列表，
+  // 同页打开没有真新窗口，得把这两种调用翻译成“回列表”，否则按钮看着像点不动。
+  try {
+    const remember = () => {
+      const h = location.href;
+      if (h.indexOf('webExamList') >= 0 && h.indexOf('dohomework') < 0) {
+        sessionStorage.setItem('__FROM__', h);
+      }
+    };
+    remember();
+    window.addEventListener('hashchange', remember);
+  } catch (e) {}
+  try {
+    window.close = function () {
+      try {
+        const back = sessionStorage.getItem('__FROM__');
+        if (back) {
+          location.replace(back);
+          // 列表是 SPA，光换 hash 会把答题页的遮罩/状态留在 DOM 里（页面发灰、点不动），
+          // 稍等一拍再硬刷新一次，拿一份干净的列表页。
+          setTimeout(function () { try { location.reload(); } catch (e) {} }, 600);
+          return;
+        }
+        if (document.referrer) { location.href = document.referrer; return; }
+        history.back();
+      } catch (e) {}
+    };
+  } catch (e) {}
+  try {
+    Object.defineProperty(window, 'opener', {
+      configurable: true,
+      get() {
+        return {
+          closed: false, focus() {}, close() {},
+          location: {
+            get href() { return location.href; },
+            set href(u) { location.href = String(u); },
+            replace(u) { location.replace(String(u)); },
+          },
+        };
+      },
+    });
+  } catch (e) {}
+  // 站点常用两种写法：window.open(url) 和 window.open() 然后往新窗口里写表单/改 location。
+  // 两种都接管成“在当前视图里完成”，自动化上下文和登录态都不会丢。
+  function makeFake() {
+    let buf = '';
+    function flush() {
+      if (!buf) return;
+      const html = buf; buf = '';
+      try {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = html;
+        const f = tmp.querySelector('form');
+        if (f) { document.body.appendChild(f); f.submit(); return; }
+        const a = tmp.querySelector('a[href]');
+        if (a) location.href = a.href;
+      } catch (e) { try { window.__SHIMERR__ = String(e); } catch (e2) {} }
+    }
+    const doc = {
+      write(h) { buf += h; }, writeln(h) { buf += h + '\n'; }, close() { flush(); },
+      open() { return doc; }, body: {}, head: {}, documentElement: {},
+      createElement(t) { return document.createElement(t); },
+      getElementById() { return null; }, querySelector() { return null; },
+      addEventListener() {}, removeEventListener() {},
+    };
+    const w = { closed: false, close() {}, focus() {}, blur() {}, opener: window,
+                frames: [], postMessage() {}, document: doc,
+                addEventListener() {}, removeEventListener() {} };
+    try {
+      Object.defineProperty(w, 'location', {
+        get() { return window.location; },
+        set(u) { try { location.href = String(u); } catch (e) {} },
+        configurable: true,
+      });
+    } catch (e) {}
+    return w;
+  }
+  const orig = window.open;
+  window.open = function (url, name, feat) {
+    try {
+      const u = String(url || '');
+      if (u && u !== 'about:blank' && !/^javascript:/i.test(u)) {
+        try { window.__OPENED__ = u; } catch (e) {}
+        location.href = u;
+        return makeFake();
+      }
+      try { window.__OPENED__ = '(blank)'; } catch (e) {}
+      return makeFake();
+    } catch (e) {
+      try { return orig ? orig.apply(window, arguments) : null; } catch (e2) { return null; }
+    }
+  };
+})();
+"""
+OPEN_SHIM_JS = (_OPEN_SHIM_TMPL.replace("__SHIM__", stealth.OPEN_SHIM)
+                .replace("__OPENED__", stealth.OPENED)
+                .replace("__SHIMERR__", stealth.SHIM_ERR)
+                .replace("__FROM__", stealth.FROM_URL))
+
+# 页面注册 beforeunload 时，刷新会弹「重新加载站点？」，把整个 WebView2 卡死；
+# 文档创建前就挂 capture 监听把页面自己的 beforeunload 拦掉。
+NO_UNLOAD_JS = r"""
+(function () {
+  try {
+    var stop = function (e) { try { e.stopImmediatePropagation(); } catch (_) {} };
+    window.addEventListener('beforeunload', stop, true);
+    window.addEventListener('unload', stop, true);
+    try {
+      Object.defineProperty(window, 'onbeforeunload', {
+        configurable: true,
+        get: function () { return null; },
+        set: function (v) { /* 忽略页面的离开确认 */ }
+      });
+    } catch (_) {}
+  } catch (_) {}
+})();
+"""
+
 KEYCODES = {
     "Enter": 13, "Tab": 9, "Escape": 27, "Space": 32,
     "ArrowUp": 38, "ArrowDown": 40, "ArrowLeft": 37, "ArrowRight": 39,
@@ -305,6 +436,10 @@ class _DotNetThread(threading.Thread):
         core.DocumentTitleChanged += self._on_title
         core.NewWindowRequested += self._on_new_window
         core.ProcessFailed += self._on_process_failed
+        try:
+            core.ScriptDialogOpening += self._on_script_dialog
+        except Exception:
+            pass
         self._apply_stealth()
         self._apply_watch()
         self._apply_emulation()
@@ -321,9 +456,17 @@ class _DotNetThread(threading.Thread):
             pass
 
     def _apply_watch(self):
-        """装页面变化监视器：弹窗/遮罩/视频结束/换页 都记到 window.<随机名>。"""
+        """装页面变化监视器 + window.open 垫片。"""
         try:
             self.core.AddScriptToExecuteOnDocumentCreatedAsync(WATCH_JS)
+        except Exception:
+            pass
+        try:
+            self.core.AddScriptToExecuteOnDocumentCreatedAsync(OPEN_SHIM_JS)
+        except Exception:
+            pass
+        try:
+            self.core.AddScriptToExecuteOnDocumentCreatedAsync(NO_UNLOAD_JS)
         except Exception:
             pass
 
@@ -383,6 +526,15 @@ class _DotNetThread(threading.Thread):
         try:
             self.title = str(sender.DocumentTitle)
             self.on_event("title", self.title)
+        except Exception:
+            pass
+
+    def _on_script_dialog(self, sender, args):
+        """原生 alert/confirm/beforeunload 自动点掉。"""
+        try:
+            kind = str(getattr(args, "Kind", "") or "")
+            self.on_event("dialog", kind)
+            args.Accept()
         except Exception:
             pass
 
@@ -782,6 +934,8 @@ class Browser(QObject):
             self.title_changed.emit(payload or "")
         elif name == "newwindow":
             self.new_window.emit(payload or "")
+        elif name == "dialog":
+            self.page_changed.emit("native")
         elif name == "failed":
             self.failed.emit(payload or "浏览器进程异常")
 

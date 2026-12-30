@@ -1,3 +1,13 @@
+### 修复「开始答题」等 window.open 按钮点不动（回归修复）
+
+- 1.4.0 重写浏览器层时删掉了 1.3.x 的 `window.open` 垫片与 `beforeunload` 拦截，导致优学院等站点「开始答题」这类 `<a onclick="window.open()">` + `document.write(表单)` 的按钮点了没反应。本版已恢复：
+  - 无地址的 `window.open()` 返回假窗口对象（`document.write/writeln/close/location`），写入的表单/链接/地址在当前视图里完成，登录态和 SPA 上下文不丢；带地址的 `window.open(url)` 直接同页跳转。
+  - `window.close()` / `window.opener` 回「作业考试」列表：从 sessionStorage 记住的 `webExamList` 地址回跳并刷新。
+  - 恢复 `NO_UNLOAD_JS`（拦 beforeunload/unload 防「重新加载站点？」卡死）和 WebView2 `ScriptDialogOpening` 原生弹窗自动确认（不用 `Page.enable`，不增加 CDP 指纹）。
+- 垫片全局名改用每次启动随机后缀、不可枚举（`__w<TAG>_o` 等），不再出现固定的 `__wpOpenShim` 等名字。
+- 已用本地复现页实测：`<a onclick="window.open(); w.document.write(表单)">` 点击后正确进入答题页；`window.open('/url')` 同页跳转成功。
+- 保留 1.4.2 的全部反检测与拟人鼠标改动。
+
 ### 指纹自洽性修补
 
 - 移除 `navigator.userAgentData` 的 JS 覆写：品牌信息已由 CDP `Emulation.setUserAgentOverride` 的 `userAgentMetadata` 处理，实测 `userAgentData.brands` 与 `getHighEntropyValues().fullVersionList` 均为普通 Edge 品牌，getter 为原生 `[native code]`，`brands` 为 frozen 数组（此前是被替换的 `() => fake` 与普通数组）。
