@@ -19,6 +19,8 @@ import time
 from ctypes import wintypes
 from pathlib import Path
 
+import stealth
+
 sys.coinit_flags = 0  # WebView2 要求 STA
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, QTimer, Signal  # noqa: E402
@@ -67,10 +69,11 @@ def _load_dotnet():
     _clr_ready = True
 
 
-KEEP_CSS_JS = r"""
+_KEEP_CSS_TMPL = r"""
 (() => {
-  if (!window.__wpKeepCtl) {
-    window.__wpKeepCtl = setInterval(() => {
+  const KCTL = '__KEEPCTL__', KCSS = '__KEEPCSS__';
+  if (!window[KCTL]) {
+    window[KCTL] = setInterval(() => {
       const sels = ['.xgplayer-controls', '.vjs-control-bar', '.dplayer-bar', '.prism-controlbar',
                     '.control-bar', '.controls', '.progress-bar', '.player-controls'];
       for (const s of sels) {
@@ -84,9 +87,9 @@ KEEP_CSS_JS = r"""
       }
     }, 700);
   }
-  if (!document.getElementById('__wp_keep_css')) {
+  if (!document.getElementById(KCSS)) {
     const st = document.createElement('style');
-    st.id = '__wp_keep_css';
+    st.id = KCSS;
     st.textContent = `
       video::-webkit-media-controls-panel { opacity: 1 !important; visibility: visible !important; }
       video::-webkit-media-controls { opacity: 1 !important; }`;
@@ -95,22 +98,23 @@ KEEP_CSS_JS = r"""
   return {ok: true, videos: document.querySelectorAll('video').length};
 })()
 """
+KEEP_CSS_JS = _KEEP_CSS_TMPL.replace("__KEEPCTL__", stealth.KEEP_CTL).replace("__KEEPCSS__", stealth.KEEP_CSS)
 
-WATCH_JS = r"""
+_WATCH_TMPL = r"""
 (() => {
-  if (window.__wpWatch) return;
+  if (window.__WATCH__) return;
   // 用不可枚举属性挂到 window 上：Object.keys(window) 里看不到 __wp*
   try {
-    Object.defineProperty(window, '__wpWatch',
+    Object.defineProperty(window, '__WATCH__',
       {value: {n: 0, kind: '', url: location.href, ts: Date.now()},
        writable: true, configurable: true, enumerable: false});
-  } catch (e) { window.__wpWatch = {n: 0, kind: '', url: location.href, ts: Date.now()}; }
+  } catch (e) { window.__WATCH__ = {n: 0, kind: '', url: location.href, ts: Date.now()}; }
   let last = 0;
   const bump = (kind) => {
     const now = Date.now();
     if (now - last < 700) return;          // 限流，别刷屏
     last = now;
-    window.__wpWatch = {n: window.__wpWatch.n + 1, kind: kind, url: location.href, ts: now};
+    window.__WATCH__ = {n: window.__WATCH__.n + 1, kind: kind, url: location.href, ts: now};
   };
   const overlay = (el) => {
     try {
@@ -160,21 +164,26 @@ WATCH_JS = r"""
   setInterval(() => { if (location.href !== u) { u = location.href; bump('nav'); } }, 700);
 })();
 """
+WATCH_JS = _WATCH_TMPL.replace("__WATCH__", stealth.WATCH)
 
-OPEN_SHIM_JS = r"""
+_OPEN_SHIM_TMPL = r"""
 (() => {
-  if (window.__wpOpenShim) return;
+  if (window.__SHIM__) return;
   try {
-    Object.defineProperty(window, '__wpOpenShim',
+    Object.defineProperty(window, '__SHIM__',
       {value: true, writable: true, configurable: true, enumerable: false});
-  } catch (e) { window.__wpOpenShim = true; }
+  } catch (e) { window.__SHIM__ = true; }
+  try {
+    Object.defineProperty(window, '__OPENED__', {value: '', writable: true, configurable: true, enumerable: false});
+    Object.defineProperty(window, '__SHIMERR__', {value: '', writable: true, configurable: true, enumerable: false});
+  } catch (e) {}
   // 记住“作业/考试”列表地址：答题页里的“返回作业考试”是靠 window.close() / opener 回列表的，
   // 我们现在是同页打开，没有真新窗口，得把这两种调用翻译成“回列表”，否则按钮看着像点不动。
   try {
     const remember = () => {
       const h = location.href;
       if (h.indexOf('webExamList') >= 0 && h.indexOf('dohomework') < 0) {
-        sessionStorage.setItem('__wpFromUrl', h);
+        sessionStorage.setItem('__FROM__', h);
       }
     };
     remember();
@@ -183,7 +192,7 @@ OPEN_SHIM_JS = r"""
   try {
     window.close = function () {
       try {
-        const back = sessionStorage.getItem('__wpFromUrl');
+        const back = sessionStorage.getItem('__FROM__');
         if (back) {
           location.replace(back);
           // 列表是 SPA，光换 hash 会把答题页的遮罩/状态留在 DOM 里（页面发灰、点不动），
@@ -225,7 +234,7 @@ OPEN_SHIM_JS = r"""
         if (f) { document.body.appendChild(f); f.submit(); return; }
         const a = tmp.querySelector('a[href]');
         if (a) location.href = a.href;
-      } catch (e) { window.__wpShimErr = String(e); }
+      } catch (e) { window.__SHIMERR__ = String(e); }
     }
     const doc = {
       write(h) { buf += h; }, writeln(h) { buf += h + '\n'; }, close() { flush(); },
@@ -251,11 +260,11 @@ OPEN_SHIM_JS = r"""
     try {
       const u = String(url || '');
       if (u && u !== 'about:blank' && !/^javascript:/i.test(u)) {
-        window.__wpOpened = u;
+        window.__OPENED__ = u;
         location.href = u;
         return makeFake();
       }
-      window.__wpOpened = '(blank)';
+      window.__OPENED__ = '(blank)';
       return makeFake();
     } catch (e) {
       try { return orig ? orig.apply(window, arguments) : null; } catch (e2) { return null; }
@@ -263,6 +272,10 @@ OPEN_SHIM_JS = r"""
   };
 })();
 """
+OPEN_SHIM_JS = (_OPEN_SHIM_TMPL.replace("__SHIM__", stealth.OPEN_SHIM)
+                .replace("__OPENED__", stealth.OPENED)
+                .replace("__SHIMERR__", stealth.SHIM_ERR)
+                .replace("__FROM__", stealth.FROM_URL))
 
 NO_UNLOAD_JS = r"""
 (function () {
@@ -289,28 +302,24 @@ HIDE_FP_JS = r"""
     if (c && 'webview' in c) {
       try { Object.defineProperty(c, 'webview', {get: () => undefined, configurable: true, enumerable: false}); } catch (e) {}
     }
-    if (c && window.chrome && 'webview' in window.chrome) { try { delete window.chrome.webview; } catch (e) {} }
   } catch (e) {}
-  // Client Hints 的品牌列表里带着 "Microsoft Edge WebView2"，普通 Edge 没有这个品牌。
-  // 注意：官方的 userAgentData 对象是只读的（在实例上 defineProperty 不生效），要盖在 Navigator.prototype 上
   try {
-    const uad = navigator.userAgentData;
-    if (uad && Array.isArray(uad.brands)) {
-      const brands = uad.brands
-        .filter(b => !/webview/i.test(b.brand || ''))
-        .map(b => ({brand: b.brand, version: b.version}));
-      const fake = {
-        brands: brands, mobile: uad.mobile, platform: uad.platform,
-        getHighEntropyValues: (hints) => uad.getHighEntropyValues(hints).then(v => { v.brands = brands; return v; }),
-        toJSON() { return {brands: brands, mobile: uad.mobile, platform: uad.platform}; },
-      };
-      Object.defineProperty(Navigator.prototype, 'userAgentData', {get: () => fake, configurable: true});
-    }
-  } catch (e) {}
-  // WebView2 是嵌在窗口里的：outerWidth/outerHeight 和 inner 相等很显眼，补上标签栏/地址栏的高度
-  try {
-    Object.defineProperty(window, 'outerWidth', {get() { return window.innerWidth + 0; }, configurable: true});
-    Object.defineProperty(window, 'outerHeight', {get() { return window.innerHeight + 88; }, configurable: true});
+    const getW = function () { return window.innerWidth + 16; };
+    const getH = function () { return window.innerHeight + 88; };
+    Object.defineProperty(window, 'outerWidth', {get: getW, configurable: true});
+    Object.defineProperty(window, 'outerHeight', {get: getH, configurable: true});
+    const ts = Function.prototype.toString;
+    const map = new Map();
+    map.set(getW, 'function get outerWidth() { [native code] }');
+    map.set(getH, 'function get outerHeight() { [native code] }');
+    const masked = new Proxy(ts, {
+      apply(target, thisArg, args) {
+        const fn = (args && args.length) ? args[0] : thisArg;
+        if (map.has(fn)) return map.get(fn);
+        return Reflect.apply(target, thisArg, args);
+      }
+    });
+    Object.defineProperty(Function.prototype, 'toString', {value: masked, writable: true, configurable: true, enumerable: false});
   } catch (e) {}
 })();
 """
@@ -511,7 +520,7 @@ class _DotNetThread(threading.Thread):
             return 0
 
     def _apply_watch(self):
-        """装页面变化监视器：弹窗/遮罩/视频结束/换页 都记到 window.__wpWatch。"""
+        """装页面变化监视器：弹窗/遮罩/视频结束/换页 都记到 window.__WATCH__。"""
         try:
             self.core.AddScriptToExecuteOnDocumentCreatedAsync(WATCH_JS)
         except Exception:
@@ -530,16 +539,9 @@ class _DotNetThread(threading.Thread):
             pass
 
     def _apply_dialogs(self, core):
-        """原生 alert/confirm/beforeunload 自动点掉，并当成一次变化事件上报。"""
+        """原生 alert/confirm/beforeunload 自动点掉，并当成一次变化事件上报。
+        只用 WebView2 自己的 ScriptDialogOpening，不开 CDP 的 Page 域（少一点协议痕迹）。"""
         try:
-            core.CallDevToolsProtocolMethodAsync("Page.enable", "{}")
-            core.DevToolsProtocolEventReceived += self._on_cdp_event
-        except Exception:
-            pass
-        try:
-            # beforeunload（「重新加载站点？你所做的更改可能未保存」）CDP 的
-            # Page.handleJavaScriptDialog 关不掉，一弹出来整条 CDP 都被堵死（Task 超时）。
-            # WebView2 自己的 ScriptDialogOpening 能接住它，Accept() 就是「继续重新加载」。
             core.ScriptDialogOpening += self._on_script_dialog
         except Exception as exc:
             self.on_event("dialogs_err", str(exc)[:80])
@@ -549,15 +551,6 @@ class _DotNetThread(threading.Thread):
             kind = str(getattr(args, "Kind", "") or "")
             self.on_event("dialog", kind)
             args.Accept()
-        except Exception:
-            pass
-
-    def _on_cdp_event(self, sender, args):
-        try:
-            if args.EventName == "Page.javascriptDialogOpening":
-                self.core.CallDevToolsProtocolMethodAsync(
-                    "Page.handleJavaScriptDialog", '{"accept": true}')
-                self.on_event("dialog", None)
         except Exception:
             pass
 
@@ -613,6 +606,7 @@ class _DotNetThread(threading.Thread):
 
     def _on_nav_start(self, sender, args):
         self.loading = True
+        self._apply_emulation()          # 导航后重新铺一遍（新文档 / 新渲染进程）
         self.on_event("started", args.Uri)
 
     def _on_nav_done(self, sender, args):
@@ -779,17 +773,19 @@ class _DotNetThread(threading.Thread):
         self.home = self.mouse
 
     def _move_path(self, tx: float, ty: float):
-        """二次贝塞尔曲线 + smoothstep + 抖动，从当前位置走到目标。"""
+        """二次贝塞尔 + smoothstep + 微抖动；偶发绕大弧和过冲回弹，从当前位置走到目标。"""
         import math
         import random as _r
         x0, y0 = self.mouse
         dx, dy = tx - x0, ty - y0
         dist = math.hypot(dx, dy)
-        steps = max(6, min(26, int(dist / 28) + _r.randint(4, 9)))
         if dist < 2:
-            return [(tx, ty)]
+            return [(float(tx), float(ty))]
+        steps = max(6, min(28, int(dist / 26) + _r.randint(4, 9)))
         # 控制点放在连线中点的垂直方向，随机偏移形成弧度
-        off = _r.uniform(-0.22, 0.22) * dist
+        off = _r.uniform(-0.24, 0.24) * dist
+        if dist > 120 and _r.random() < 0.35:            # 大跨度偶尔绕大弧
+            off += (1 if _r.random() < 0.5 else -1) * _r.uniform(0.10, 0.22) * dist
         cx = (x0 + tx) / 2 - (dy / dist) * off
         cy = (y0 + ty) / 2 + (dx / dist) * off
         pts = []
@@ -798,7 +794,10 @@ class _DotNetThread(threading.Thread):
             e = t * t * (3.0 - 2.0 * t)
             px = (1 - e) ** 2 * x0 + 2 * (1 - e) * e * cx + e * e * tx
             py = (1 - e) ** 2 * y0 + 2 * (1 - e) * e * cy + e * e * ty
-            pts.append((px + _r.uniform(-0.7, 0.7), py + _r.uniform(-0.7, 0.7)))
+            pts.append((px + _r.uniform(-0.8, 0.8), py + _r.uniform(-0.8, 0.8)))
+        if dist > 60 and _r.random() < 0.5:              # 末尾过冲一下再回正
+            k = _r.uniform(0.04, 0.09)
+            pts.insert(-1, (tx + (tx - cx) * k, ty + (ty - cy) * k))
         return pts
 
     def move_to(self, tx: float, ty: float):
@@ -812,9 +811,11 @@ class _DotNetThread(threading.Thread):
         for px, py in self._move_path(float(tx), float(ty)):
             self.cdp("Input.dispatchMouseEvent",
                      {"type": "mouseMoved", "x": px, "y": py, "button": "none", "buttons": 0})
-            time.sleep(_r.uniform(0.008, 0.022))
-            self.mouse = (float(tx), float(ty))
-            self.home = self.mouse
+            time.sleep(_r.uniform(0.006, 0.028))
+            if _r.random() < 0.06:                       # 偶发一顿（人手停顿）
+                time.sleep(_r.uniform(0.03, 0.12))
+            self.mouse = (float(px), float(py))
+        self.home = (float(tx), float(ty))
 
     def drift(self):
         """连续微动：带惯性的一小步（<3px），围着 home 点缓慢游走。"""
@@ -856,32 +857,50 @@ class _DotNetThread(threading.Thread):
         if self.mouse is None:
             return
         x, y = self.mouse
-        for _ in range(_r.randint(1, 2)):
-            x += _r.uniform(-4, 4)
-            y += _r.uniform(-3, 3)
-            self.cdp("Input.dispatchMouseEvent",
-                     {"type": "mouseMoved", "x": x, "y": y, "button": "none", "buttons": 0})
-            time.sleep(_r.uniform(0.04, 0.16))
+        x = min(max(x + _r.uniform(-6, 6), 2.0), self.vw - 2.0)
+        y = min(max(y + _r.uniform(-4, 4), 2.0), self.vh - 2.0)
+        self.cdp("Input.dispatchMouseEvent",
+                 {"type": "mouseMoved", "x": x, "y": y, "button": "none", "buttons": 0})
         self.mouse = (x, y)
 
     def wheel(self, x: float, y: float, dy: float):
         import random as _r
         with self.mouse_lock:
             self._move_to_locked(float(x), float(y))
-            time.sleep(_r.uniform(0.04, 0.12))
-            self.cdp("Input.dispatchMouseEvent", {
-                "type": "mouseWheel", "x": float(x), "y": float(y),
-                "deltaX": 0, "deltaY": float(dy), "button": "none", "buttons": 0})
+            time.sleep(_r.uniform(0.05, 0.16))
+            dy = float(dy)
+            parts = 1
+            if abs(dy) > 600:
+                parts = max(2, min(4, int(abs(dy) // 500)))
+            for i in range(parts):
+                self.cdp("Input.dispatchMouseEvent", {
+                    "type": "mouseWheel", "x": float(x), "y": float(y),
+                    "deltaX": 0, "deltaY": dy / parts, "button": "none", "buttons": 0})
+                if i < parts - 1:
+                    time.sleep(_r.uniform(0.03, 0.09))
 
     def click(self, x: float, y: float):
         import random as _r
         with self.mouse_lock:
-            self._move_to_locked(float(x), float(y))
-            time.sleep(_r.uniform(0.05, 0.14))
-            base = {"x": float(x), "y": float(y), "button": "left", "clickCount": 1}
+            tx, ty = float(x), float(y)
+            self._move_to_locked(tx, ty)
+            time.sleep(_r.uniform(0.06, 0.22))           # 到位后悬停一下再按
+            base = {"x": tx, "y": ty, "button": "left", "clickCount": 1}
             self.cdp("Input.dispatchMouseEvent", dict(base, type="mouseMoved", button="none", buttons=0))
+            time.sleep(_r.uniform(0.03, 0.10))
+            t0 = time.perf_counter()
+            hold = _r.uniform(0.06, 0.13)                # 按压时长 60~130ms
             self.cdp("Input.dispatchMouseEvent", dict(base, type="mousePressed", buttons=1))
+            if _r.random() < 0.5:                        # 按住期间 1~2px 轻移（人手很少绝对静止）
+                self.cdp("Input.dispatchMouseEvent", dict(
+                    base, type="mouseMoved", buttons=1,
+                    x=tx + _r.uniform(-1.5, 1.5), y=ty + _r.uniform(-1.5, 1.5)))
+            rest = hold - (time.perf_counter() - t0)
+            if rest > 0:
+                time.sleep(rest)
             self.cdp("Input.dispatchMouseEvent", dict(base, type="mouseReleased", buttons=0))
+            self.mouse = (tx, ty)
+            self.home = (tx, ty)
 
     def type_text(self, text: str, enter: bool = False):
         self.cdp("Input.insertText", {"text": text})
@@ -1006,13 +1025,13 @@ class Browser(QObject):
 
     def _start_idle_timer(self):
         if self._idle_mouse:
-            self._idle_timer.start(random.randint(2500, 6000))
+            self._idle_timer.start(random.randint(6000, 15000))
 
     def set_idle_mouse(self, on: bool):
-        """虚拟鼠标空闲微动：页面一直能收到轻微的 mousemove。"""
+        """虚拟鼠标空闲微动：低概率稀疏触发，不固定节奏抖。"""
         self._idle_mouse = bool(on)
         if self._idle_mouse and self._ready:
-            self._idle_timer.start(random.randint(2500, 6000))
+            self._idle_timer.start(random.randint(6000, 15000))
         else:
             self._idle_timer.stop()
 
@@ -1030,9 +1049,10 @@ class Browser(QObject):
                 self._run(lambda: self._thread.drift())
             self._idle_timer.start(random.randint(110, 300))
         else:
-            if not self._thread.mouse_lock.locked():
+            # 真人发呆大多不动：只有约 45% 的时机挪一小下，间隔也更稀疏
+            if random.random() < 0.45 and not self._thread.mouse_lock.locked():
                 self._run(lambda: self._thread.idle_move())
-            self._idle_timer.start(random.randint(2500, 6500))
+            self._idle_timer.start(random.randint(9000, 26000))
 
     def _cookie_tick(self):
         if self._ready and self._thread.is_alive():
@@ -1103,7 +1123,7 @@ class Browser(QObject):
                 except Exception:
                     pass
             if self._idle_mouse:
-                self._idle_timer.start(random.randint(2500, 6000))
+                self._idle_timer.start(random.randint(6000, 15000))
             try:
                 self._cookie_timer.start()
             except Exception:

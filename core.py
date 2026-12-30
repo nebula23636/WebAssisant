@@ -7,6 +7,8 @@ import json
 import random
 import re
 import time
+
+import stealth
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -272,13 +274,13 @@ USER_TAIL = "请输出下一步动作的 JSON。"
 JS_COLLECT = r"""
 (() => {
   try {
-    if (!window.__wpProbe) {
+    if (!window.__WP_PROBE__) {
       try {
-        Object.defineProperty(window, '__wpProbe',
+        Object.defineProperty(window, '__WP_PROBE__',
           {value: {down: null, click: null}, writable: true, configurable: true, enumerable: false});
-      } catch (e) { window.__wpProbe = {down: null, click: null}; }
-      window.addEventListener('mousedown', e => { window.__wpProbe.down = {x: e.clientX, y: e.clientY, t: Date.now()}; }, true);
-      window.addEventListener('click', e => { window.__wpProbe.click = {x: e.clientX, y: e.clientY, t: Date.now()}; }, true);
+      } catch (e) { window.__WP_PROBE__ = {down: null, click: null}; }
+      window.addEventListener('mousedown', e => { window.__WP_PROBE__.down = {x: e.clientX, y: e.clientY, t: Date.now()}; }, true);
+      window.addEventListener('click', e => { window.__WP_PROBE__.click = {x: e.clientX, y: e.clientY, t: Date.now()}; }, true);
     }
     const vw = window.innerWidth, vh = window.innerHeight;
     document.querySelectorAll('[data-wp-id]').forEach(el => el.removeAttribute('data-wp-id'));
@@ -518,9 +520,12 @@ def js_click(x: float, y: float) -> str:
 
 
 JS_PROBE = r"""
-(() => { const p = window.__wpProbe;
+(() => { const p = window.__WP_PROBE__;
   return JSON.stringify({hasProbe: !!p, down: (p && p.down) ? {x: p.down.x, y: p.down.y, t: p.down.t} : null}); })()
 """
+
+JS_COLLECT = JS_COLLECT.replace("__WP_PROBE__", stealth.PROBE)
+JS_PROBE = JS_PROBE.replace("__WP_PROBE__", stealth.PROBE)
 
 
 def js_json(res):
@@ -1714,7 +1719,7 @@ class Agent(QObject):
                     sec = max(0.3, sec * random.uniform(0.85, 1.15))   # 别每一步都精确一样
                 self.log.emit("等 %s（模型判断）" % fmt_duration(sec), "dim")
                 return int(sec * 1000)
-        return self.cfg.step_delay_ms
+        return int(self.cfg.step_delay_ms * random.uniform(0.7, 1.35))
 
     def _after_action(self, act: dict, extra_ms: int = 0):
         """动作后等待：如果触发了跳转，先等加载完成，再补模型要求的稳定时间。"""
@@ -1739,7 +1744,7 @@ class Agent(QObject):
     def _watch_poll(self):
         if not self.running:
             return
-        self.browser.js_async("JSON.stringify(window.__wpWatch || null)",
+        self.browser.js_async("JSON.stringify(window.%s || null)" % stealth.WATCH,
                               self._on_watch, lambda e: None)
 
     def _on_page_changed(self, kind: str):
