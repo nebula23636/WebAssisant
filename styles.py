@@ -101,6 +101,11 @@ QScrollBar::add-page,QScrollBar::sub-page {background:transparent;}
 QToolTip {font:13px 'Microsoft YaHei UI';background:#30353a;border:1px solid #60686c;padding:5px 7px;color:#f1f2f3;}
 QStatusBar {background:#171a1d;border-top:1px solid #3b4044;color:#c3c9ce;font-size:12px;}
 QStatusBar::item {border:0;}
+QPushButton#bmChip {background:#242a2e; color:#dfe4e7; border:1px solid #3b4247; border-radius:2px; padding:3px 10px; font-size:12px;}
+QPushButton#bmChip:hover {border-color:#ffda42; color:#fff;}
+QPushButton#bmChip:pressed {background:#121518;}
+QPushButton#bmAdd {background:transparent; color:#a1a9ad; border:1px dashed #4a5257; border-radius:2px; padding:3px 9px; font-size:12px;}
+QPushButton#bmAdd:hover {color:#ffda42; border-color:#ffda42;}
 """
 _LIGHT_QSS = """
 QWidget { color:#20282c; font:14px 'Microsoft YaHei UI'; selection-color:#161c21; selection-background-color:#ffe47e; }
@@ -184,6 +189,11 @@ QScrollBar::add-page,QScrollBar::sub-page {background:transparent;}
 QToolTip {font:13px 'Microsoft YaHei UI';background:white;border:1px solid #b7c1c7;padding:5px 7px;color:#20282c;}
 QStatusBar {background:#fff;border-top:1px solid #d8dee1;color:#435056;font-size:12px;}
 QStatusBar::item {border:0;}
+QPushButton#bmChip {background:#ffffff; color:#28323a; border:1px solid #c3cbd0; border-radius:2px; padding:3px 10px; font-size:12px;}
+QPushButton#bmChip:hover {border-color:#b08a1e; background:#fff8e1; color:#151c21;}
+QPushButton#bmChip:pressed {background:#ffe9a8;}
+QPushButton#bmAdd {background:transparent; color:#5a676e; border:1px dashed #aeb9be; border-radius:2px; padding:3px 9px; font-size:12px;}
+QPushButton#bmAdd:hover {color:#7a5600; border-color:#b08a1e; background:#fff8e1;}
 """
 
 THEMES = {
@@ -449,7 +459,7 @@ class Launch(QPushButton):
         p.end()
 
 
-def set_theme(theme: str = "dark") -> str:
+def set_theme(theme: str = "light") -> str:
     """切换整套配色（QSS / 颜色常量 / 图标色 / 日志色 / logo），清描边图标缓存。返回生效名。"""
     global CURRENT_THEME, ACCENT, INK, TEXT, LIGHT, MUTED, QSS
     global ICON_TONE, BTN_TONE, LAUNCH_DOWN, LAUNCH_HOVER, LAUNCH_OFF, LAUNCH_TEXT

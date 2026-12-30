@@ -74,10 +74,15 @@ except Exception:  # pragma: no cover - updater.py 缺失时仍可启动
     APP_VERSION = "0.0.0"
 
 SEEN_VERSION_MARK = HOME / ".seen_version"
-WHATS_NEW_TEXT = """【本次更新 · v1.1.2】
-1. 修复自动更新安装失败：下载完更新包后应用时报「%d format: a real number is required, not str」，导致更新装不上。这个问题 v1.0.x 和 v1.1.x 都有——旧版请先手动换一次 1.1.2，之后就能正常自动更新。
-2. v1.1.1：新增明亮主题，任务面板右上角 ☀ / ☾ 一键在 暗色（方舟风）/ 明亮 之间切换，自动记住。
-3. v1.1.0：全新方舟风界面（起始页 / 设置页 / 步骤截图 / 快捷键）、改名 WebAssistant、保留并接入自动更新 / 更新公告 / 从 Edge 同步登录 / Edge 历史与 cookie 自动拉取 / 本地数据目录可改 / OpenCode Go·Zen。
+DEFAULT_BOOKMARKS = [
+    {"name": "百度", "url": "https://www.baidu.com/"},
+    {"name": "必应", "url": "https://cn.bing.com/"},
+]
+WHATS_NEW_TEXT = """【本次更新 · v1.2.0】
+1. 新增「网页收藏」：任务面板顶部多了一排收藏按钮，点一下直接跳转到对应网页。
+   「＋ 收藏」可添加当前网页或任意网址（填名称 + 网址）；右键收藏可删除。收藏保存在设置里。
+2. 默认界面改为明亮主题；任务面板右上角 ☀ / ☾ 仍可随时切到暗色（方舟风），选择会被记住。
+3. 修复自动更新安装失败（%d format 报错）——从本版开始自动更新可以正常安装。
 
 【更多说明】
 · 本软件用支持视觉的模型（如 DeepSeek）截图内置浏览器画面、标注按钮等元素，
@@ -105,6 +110,24 @@ def load_dotenv_key(var: str) -> str:
                             return val
         except Exception:
             pass
+    return ""
+
+
+def normalize_bookmark_url(text: str) -> str:
+    """把用户输入的收藏网址规范化：补 https://；不像网址就返回空字符串。"""
+    text = (text or "").strip()
+    if not text:
+        return ""
+    low = text.lower()
+    if low.startswith(("http://", "https://")):
+        u = QUrl(text)
+        if u.isValid() and u.host():
+            return u.toString(QUrl.FullyEncoded)
+        return ""
+    if any(c.isspace() for c in text):
+        return ""
+    if "." in text.split("/")[0]:
+        return normalize_bookmark_url("https://" + text)
     return ""
 
 
@@ -211,7 +234,7 @@ def area(page):
     return scroll
 
 
-def apply_skin(theme: str = "dark") -> str:
+def apply_skin(theme: str = "light") -> str:
     """应用主题（dark=方舟黑黄 / light=明亮纸白）：整套 QSS + 调色板。返回生效主题名。"""
     key = _st.set_theme(theme)
     app = QApplication.instance()
@@ -300,8 +323,9 @@ class MainWindow(QMainWindow):
             self.settings = data if isinstance(data, dict) else {}
         except (OSError, ValueError):
             self.settings = {}
-        self._theme = apply_skin("light" if str(self.settings.get("theme", "dark")).lower() == "light" else "dark")
+        self._theme = apply_skin("dark" if str(self.settings.get("theme", "light")).lower() == "dark" else "light")
         self._log_entries = []
+        self.bookmarks = []
         self._upd_timer = QTimer(self)
         self._upd_timer.setInterval(300)
         self._upd_timer.timeout.connect(self._poll_update)
@@ -536,6 +560,7 @@ class MainWindow(QMainWindow):
         t.addWidget(self.btn_help)
         t.addWidget(self.btn_settings)
         outer.addWidget(top)
+        outer.addWidget(self._bookmark_bar())
         self.pages = QStackedWidget()
         outer.addWidget(self.pages, 1)
         self.pages.addWidget(self._task_page())
@@ -817,6 +842,133 @@ class MainWindow(QMainWindow):
         if not self._selftest:
             self.persist()
 
+    def _bookmark_bar(self):
+        bar = QWidget()
+        bar.setObjectName("bmBar")
+        bar.setFixedHeight(40)
+        h = QHBoxLayout(bar)
+        h.setContentsMargins(16, 3, 14, 3)
+        h.setSpacing(6)
+        self.bm_scroll = QScrollArea()
+        self.bm_scroll.setFrameShape(QFrame.NoFrame)
+        self.bm_scroll.setWidgetResizable(True)
+        self.bm_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.bm_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.bm_scroll.setStyleSheet(
+            "QScrollArea{background:transparent;border:0;}"
+            "QScrollArea>QWidget>QWidget{background:transparent;}"
+        )
+        self.bm_inner = QWidget()
+        self.bm_inner.setStyleSheet("background:transparent;")
+        self.bm_layout = QHBoxLayout(self.bm_inner)
+        self.bm_layout.setContentsMargins(0, 0, 0, 0)
+        self.bm_layout.setSpacing(6)
+        self.bm_layout.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self.bm_scroll.setWidget(self.bm_inner)
+        h.addWidget(self.bm_scroll, 1)
+        self.btn_bm_add = QPushButton("＋ 收藏")
+        self.btn_bm_add.setObjectName("bmAdd")
+        self.btn_bm_add.setToolTip("把当前网页或任意网址加入收藏")
+        self.btn_bm_add.setCursor(Qt.PointingHandCursor)
+        self.btn_bm_add.clicked.connect(self._add_bookmark)
+        h.addWidget(self.btn_bm_add)
+        return bar
+
+    def _refresh_bookmarks(self):
+        lay = getattr(self, "bm_layout", None)
+        if lay is None:
+            return
+        while lay.count():
+            item = lay.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+        for b in getattr(self, "bookmarks", []):
+            url = b.get("url") or ""
+            name = b.get("name") or url
+            if not url:
+                continue
+            btn = QPushButton(name[:24])
+            btn.setObjectName("bmChip")
+            btn.setToolTip(url)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setContextMenuPolicy(Qt.CustomContextMenu)
+            btn.clicked.connect(lambda _=False, _u=url, _n=name: self._open_bookmark(_u, _n))
+            btn.customContextMenuRequested.connect(
+                lambda pos, _b=btn, _u=url, _n=name: self._bookmark_menu(_u, _n, _b, pos))
+            lay.addWidget(btn)
+        lay.addStretch(1)
+
+    def _open_bookmark(self, url, name=""):
+        try:
+            self.browser.navigate(url)
+            self.append_log("打开收藏：%s" % (name or url), "info")
+        except Exception as exc:
+            self.append_log("打开收藏失败：%s" % exc, "warn")
+
+    def _bookmark_menu(self, url, name, btn, pos):
+        menu = QMenu(self)
+        menu.addAction("打开", lambda: self._open_bookmark(url, name))
+        menu.addAction("删除收藏「%s」" % name, lambda: self._del_bookmark(url, name))
+        menu.exec(btn.mapToGlobal(pos))
+
+    def _del_bookmark(self, url, name):
+        self.bookmarks = [b for b in getattr(self, "bookmarks", []) if b.get("url") != url]
+        self._refresh_bookmarks()
+        self.append_log("已删除收藏：%s" % name, "dim")
+        try:
+            self.persist()
+        except Exception:
+            pass
+
+    def _add_bookmark(self):
+        cur = ""
+        try:
+            c = self.browser.current_url()
+            if c and c.startswith(("http://", "https://")) and not is_start(c):
+                cur = c
+        except Exception:
+            pass
+        dlg = QDialog(self)
+        dlg.setWindowTitle("添加网页收藏")
+        dlg.setMinimumWidth(400)
+        v = col(dlg, (22, 18, 22, 16), 8)
+        v.addWidget(label("名称", "section"))
+        name_edit = QLineEdit()
+        name_edit.setFixedHeight(36)
+        name_edit.setPlaceholderText("例如：智慧树（留空则用域名）")
+        v.addWidget(name_edit)
+        v.addSpacing(4)
+        v.addWidget(label("网址", "section"))
+        url_edit = QLineEdit()
+        url_edit.setFixedHeight(36)
+        url_edit.setPlaceholderText("https://example.com")
+        url_edit.setText(cur)
+        v.addWidget(url_edit)
+        hint = label("保存后收藏栏会出现对应按钮，点一下就直接打开这个网页；右键按钮可删除。", "small")
+        hint.setWordWrap(True)
+        v.addSpacing(2)
+        v.addWidget(hint)
+        v.addSpacing(6)
+        v.addLayout(row(None, button("取消", dlg.reject), button("保存", dlg.accept, name="apply", h=34), gap=8))
+        url_edit.setFocus()
+        if dlg.exec() != QDialog.Accepted:
+            return
+        url = normalize_bookmark_url(url_edit.text())
+        if not url:
+            QMessageBox.information(self, "添加网页收藏",
+                                    "网址填写有误：请填 https:// 开头的完整地址，或像 example.com 这样的域名。")
+            return
+        name = name_edit.text().strip()[:24] or (urlsplit(url).hostname or url)[:24]
+        self.bookmarks = [b for b in self.bookmarks if b.get("url") != url]
+        self.bookmarks.append({"name": name, "url": url})
+        self._refresh_bookmarks()
+        self.append_log("已添加网页收藏：%s（%s）" % (name, url), "ok")
+        try:
+            self.persist()
+        except Exception:
+            pass
+
     def _load_settings(self):
         s = self.settings
         idx = self.combo_provider.findData(s.get("provider", "deepseek"))
@@ -835,6 +987,12 @@ class MainWindow(QMainWindow):
             i = self.combo_channel.findData(s.get("update_channel", "xget"))
             self.combo_channel.setCurrentIndex(max(0, i))
         self.chk_update.setChecked(bool(s.get("update_check", True)))
+        bms = s.get("bookmarks")
+        if isinstance(bms, list):
+            self.bookmarks = [b for b in bms if isinstance(b, dict) and b.get("url")]
+        else:
+            self.bookmarks = [dict(b) for b in DEFAULT_BOOKMARKS]
+        self._refresh_bookmarks()
 
     def provider_changed(self, *_):
         name, code, url, env, model = PROVIDERS[self.combo_provider.currentIndex()]
@@ -897,6 +1055,7 @@ class MainWindow(QMainWindow):
             "update_channel": self.combo_channel.currentData() or "xget",
             "update_check": self.chk_update.isChecked(),
             "theme": getattr(self, "_theme", "dark"),
+            "bookmarks": [dict(b) for b in getattr(self, "bookmarks", [])],
         }
         try:
             f = SETTINGS.with_suffix(".tmp")
