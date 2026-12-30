@@ -79,13 +79,13 @@ DEFAULT_BOOKMARKS = [
     {"name": "百度", "url": "https://www.baidu.com/"},
     {"name": "必应", "url": "https://cn.bing.com/"},
 ]
-WHATS_NEW_TEXT = """【本次更新 · v1.3.0】
-1. 无边框窗口：去掉系统标题栏，任务面板右上角自绘了 最小化 — / 最大化 □ / 关闭 ✕ 三个按钮（关闭悬停变红）。
-   按住面板顶部空白（或 V 标 / WebAssistant 字样）可拖动窗口，双击切换最大化/还原；窗口四周边缘仍可拖拽缩放，
-   Windows 11 下保留系统圆角与阴影。面板收起时可用 Ctrl+B 显示回来，或用 Alt+F4 关闭。
-2. 新软件图标：白底 V/ 标（多尺寸 ico，任务栏/桌面/标题栏统一）。
-3. 修复明亮主题下提示框（tooltip）还是黑底灰字看不清的问题（滚动区单独设了样式表导致提示框没套上应用的亮色样式）。
-4. v1.2.x 内容：默认明亮主题（右上角 ☀/☾ 切换）、网页收藏栏（点击跳转 / ＋收藏 / 右键删除）、自动更新修复。
+WHATS_NEW_TEXT = """【本次更新 · v1.3.1】
+1. 修复无边框窗口的两个问题：
+   · 最大化后点还原 / 双击还原，界面错位、重影、控件跑到窗口外面（计算客户区时用了旧的窗口矩形）；
+   · 最小化后再从任务栏恢复，窗口要再点一下才刷新出来。
+   现在客户区直接跟系统给的新窗口矩形走（最大化才收回到工作区），还原/恢复都会立刻正确重绘。
+2. v1.3.0 内容：无边框圆角窗口（右上角自绘 最小化 — / 最大化 □ / 关闭 ✕，按住顶部空白拖动、双击最大化、边缘缩放）、
+   白底 V/ 新图标、修复明亮主题下提示框黑底看不清。
 
 【更多说明】
 · 本软件用支持视觉的模型（如 DeepSeek）截图内置浏览器画面、标注按钮等元素，
@@ -447,21 +447,18 @@ class MainWindow(QMainWindow):
                     hwnd = msg.hWnd
                     u = ctypes.windll.user32
                     u.IsZoomed.argtypes = [ctypes.c_void_p]
-                    u.GetWindowRect.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
                     u.MonitorFromWindow.argtypes = [ctypes.c_void_p, ctypes.c_uint]
                     u.MonitorFromWindow.restype = ctypes.c_void_p
                     u.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+                    params = ctypes.cast(msg.lParam, ctypes.POINTER(_NCCALC)).contents
                     if u.IsZoomed(hwnd):
+                        # 最大化时窗口矩形会比工作区大一圈（隐形边框），客户区要收回工作区
                         mon = u.MonitorFromWindow(hwnd, 2)     # MONITOR_DEFAULTTONEAREST
                         mi = _MONINFO()
                         mi.cbSize = ctypes.sizeof(_MONINFO)
                         u.GetMonitorInfoW(mon, ctypes.byref(mi))
-                        rc = mi.rcWork
-                    else:
-                        rc = _RECT()
-                        u.GetWindowRect(hwnd, ctypes.byref(rc))
-                    params = ctypes.cast(msg.lParam, ctypes.POINTER(_NCCALC)).contents
-                    params.rgrc[0] = rc
+                        params.rgrc[0] = mi.rcWork
+                    # 非最大化：rgrc[0] 本身就是系统给的“新窗口矩形”，不动它 → 客户区 = 窗口矩形
                     return True, 0
             except Exception:
                 pass
